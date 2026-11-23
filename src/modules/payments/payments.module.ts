@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { AppConfigService } from '../../common/config/app-config.service';
 import { ProductsModule } from '../products/products.module';
+import { PaymentsController } from './payments.controller';
 import { PaymentStore } from './payment.store';
 import { PaymentsService } from './payments.service';
 import { PermissionService } from './permission.service';
@@ -21,6 +22,7 @@ import { WebhookSignatureService } from './webhook-signature.service';
       }),
     }),
   ],
+  controllers: [PaymentsController],
   providers: [
     PaymentStore,
     PermissionService,

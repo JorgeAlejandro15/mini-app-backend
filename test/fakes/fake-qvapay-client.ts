@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { QvaPayClient } from '../../src/infrastructure/qvapay/qvapay-client.port';
 import {
   CreateInvoiceInput,
@@ -18,7 +19,7 @@ export class FakeQvaPayClient implements QvaPayClient {
     if (this.onCreate) await this.onCreate(input);
     this.counter += 1;
     return {
-      transactionUuid: `tx-${this.counter}`,
+      transactionUuid: randomUUID(),
       payUrl: `https://pay.test/${this.counter}`,
     };
   }

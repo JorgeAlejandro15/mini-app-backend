@@ -1,0 +1,201 @@
+import { createHmac } from 'node:crypto';
+import request from 'supertest';
+import { createTestApp, TestApp } from './test-app';
+
+interface CreateBody {
+  orderId: string;
+  transactionUuid: string;
+  amount: string;
+  amountCents: number;
+  currency: string;
+  expiresAt: string;
+  payUrl: string;
+}
+
+interface ApiBody {
+  code?: string;
+  status?: string;
+  permission?: string;
+  duplicate?: boolean;
+  ignored?: boolean;
+  requestId?: string;
+}
+
+describe('Payments (e2e)', () => {
+  let testApp: TestApp;
+
+  beforeEach(async () => {
+    testApp = await createTestApp();
+  });
+
+  afterEach(async () => {
+    await testApp.app.close();
+  });
+
+  const create = (productId = 'catalog-30d', idempotencyKey?: string) => {
+    let req = request(testApp.app.getHttpServer())
+      .post('/api/payments/create')
+      .send({ productId });
+    if (idempotencyKey) req = req.set('Idempotency-Key', idempotencyKey);
+    return req;
+  };
+
+  const webhook = (body: Record<string, string>) => {
+    const raw = JSON.stringify(body);
+    const signature = `sha256=${createHmac('sha256', 'test-app-secret').update(raw).digest('hex')}`;
+    return request(testApp.app.getHttpServer())
+      .post('/api/payments/webhook')
+      .set('content-type', 'application/json')
+      .set('x-qvapay-signature', signature)
+      .set('x-qvapay-timestamp', String(Math.floor(Date.now() / 1000)))
+      .send(raw);
+  };
+
+  const createOrder = async () =>
+    (await create().expect(201)).body as CreateBody;
+
+  it('create → verify paid → permission', async () => {
+    const created = await createOrder();
+    testApp.qvapay.setNextTransaction({
+      uuid: created.transactionUuid,
+      remoteId: created.orderId,
+      amount: created.amount,
+      status: 'paid',
+    });
+
+    const verified = await request(testApp.app.getHttpServer())
+      .post('/api/payments/verify')
+      .send({
+        orderId: created.orderId,
+        transactionUuid: created.transactionUuid,
+      })
+      .expect(201);
+    const body = verified.body as ApiBody;
+
+    expect(body.permission).toMatch(/^eyJ/);
+    expect(body.status).toBe('paid');
+  });
+
+  it('ignores an amount sent by the client', async () => {
+    await request(testApp.app.getHttpServer())
+      .post('/api/payments/create')
+      .send({ productId: 'calculator', amount: 1 })
+      .expect(201);
+    expect(testApp.qvapay.calls[0].amount).toBe('0.19');
+  });
+
+  it('unknown product responds 404 PRODUCT_NOT_FOUND', async () => {
+    const res = await create('nope').expect(404);
+    expect((res.body as ApiBody).code).toBe('PRODUCT_NOT_FOUND');
+  });
+
+  it('idempotency key reuses the same order and rejects another product', async () => {
+    const first = (await create('calculator', 'idem-1').expect(201))
+      .body as CreateBody;
+    const second = (await create('calculator', 'idem-1').expect(201))
+      .body as CreateBody;
+    expect(second.orderId).toBe(first.orderId);
+
+    const other = await create('quote', 'idem-1').expect(409);
+    expect((other.body as ApiBody).code).toBe('IDEMPOTENCY_KEY_REUSED');
+  });
+
+  it('maps pending, cancelled, failed and wrong amount on verify', async () => {
+    const created = await createOrder();
+    const dto = {
+      orderId: created.orderId,
+      transactionUuid: created.transactionUuid,
+    };
+    const verify = () =>
+      request(testApp.app.getHttpServer())
+        .post('/api/payments/verify')
+        .send(dto);
+    const expectCode = async (status: number, code: string) => {
+      const res = await verify().expect(status);
+      expect((res.body as ApiBody).code).toBe(code);
+    };
+
+    testApp.qvapay.setNextTransaction({
+      ...dto,
+      uuid: dto.transactionUuid,
+      remoteId: dto.orderId,
+      amount: '0.99',
+      status: 'pending',
+    });
+    await expectCode(409, 'PAYMENT_PENDING');
+    testApp.qvapay.setNextTransaction({
+      uuid: dto.transactionUuid,
+      remoteId: dto.orderId,
+      amount: '0.99',
+      status: 'cancelled',
+    });
+    await expectCode(409, 'PAYMENT_CANCELLED');
+    testApp.qvapay.setNextTransaction({
+      uuid: dto.transactionUuid,
+      remoteId: dto.orderId,
+      amount: '0.99',
+      status: 'failed',
+    });
+    await expectCode(409, 'PAYMENT_FAILED');
+    testApp.qvapay.setNextTransaction({
+      uuid: dto.transactionUuid,
+      remoteId: dto.orderId,
+      amount: '9.99',
+      status: 'paid',
+    });
+    await expectCode(409, 'PAYMENT_AMOUNT_MISMATCH');
+  });
+
+  it('rejects an invalid webhook signature before validating the body', async () => {
+    const res = await request(testApp.app.getHttpServer())
+      .post('/api/payments/webhook')
+      .set('content-type', 'application/json')
+      .set('x-qvapay-signature', 'sha256=00')
+      .set('x-qvapay-timestamp', String(Math.floor(Date.now() / 1000)))
+      .send(JSON.stringify({ status: 'paid' }))
+      .expect(401);
+    expect((res.body as ApiBody).code).toBe('INVALID_WEBHOOK_SIGNATURE');
+  });
+
+  it('processes a valid webhook, a duplicate and an unknown event', async () => {
+    const created = await createOrder();
+    const dto = {
+      transaction_uuid: created.transactionUuid,
+      remote_id: created.orderId,
+      status: 'paid',
+      amount: created.amount,
+      updated_at: '2026-01-01T00:00:30Z',
+    };
+
+    expect((await webhook(dto).expect(200)).body).toEqual({ received: true });
+    expect(((await webhook(dto).expect(200)).body as ApiBody).duplicate).toBe(
+      true,
+    );
+    const ignored = await webhook({
+      transaction_uuid: '11111111-1111-4111-8111-111111111111',
+      remote_id: '22222222-2222-4222-8222-222222222222',
+      status: 'paid',
+      amount: '0.99',
+      updated_at: '2026-01-01T00:00:31Z',
+    }).expect(200);
+    expect((ignored.body as ApiBody).ignored).toBe(true);
+  });
+
+  it('invalid JSON responds 400 BAD_REQUEST', async () => {
+    const res = await request(testApp.app.getHttpServer())
+      .post('/api/payments/create')
+      .set('content-type', 'application/json')
+      .send('{')
+      .expect(400);
+    expect((res.body as ApiBody).code).toBe('BAD_REQUEST');
+  });
+
+  it('all responses carry x-request-id and errors leak no secrets', async () => {
+    const res = await create('nope').expect(404);
+    expect(res.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+    const text = JSON.stringify(res.body);
+    expect(text).not.toContain('app-secret');
+    expect(text).not.toContain('redis://');
+    expect(text).not.toContain('stack');
+  });
+});

@@ -1,0 +1,74 @@
+import {
+  Body,
+  Controller,
+  Header,
+  Headers,
+  HttpCode,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiExcludeEndpoint,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+import { OnlyThrottle } from '../../common/http/throttle.decorators';
+import { SkipThrottle } from '@nestjs/throttler';
+import { CreatePaymentDto } from './dto/create-payment.dto';
+import { VerifyPaymentDto } from './dto/verify-payment.dto';
+import { WebhookDto } from './dto/webhook.dto';
+import { PaymentsService } from './payments.service';
+import { WebhookSignatureGuard } from './webhook-signature.guard';
+
+@ApiTags('payments')
+@Controller('payments')
+export class PaymentsController {
+  constructor(private readonly payments: PaymentsService) {}
+
+  @Post('create')
+  @Header('Cache-Control', 'no-store')
+  @OnlyThrottle('create')
+  @ApiOperation({
+    summary: 'Crea una factura de QvaPay con un precio del servidor',
+  })
+  @ApiCreatedResponse({ description: 'Factura creada' })
+  @ApiNotFoundResponse({ description: 'Producto no disponible' })
+  @ApiConflictResponse({ description: 'Idempotencia en curso o reutilizada' })
+  create(
+    @Body() dto: CreatePaymentDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.payments.create(dto, idempotencyKey);
+  }
+
+  @Post('verify')
+  @Header('Cache-Control', 'no-store')
+  @OnlyThrottle('verify')
+  @ApiOperation({ summary: 'Verifica el pago y emite el permiso' })
+  @ApiCreatedResponse({ description: 'Pago confirmado' })
+  @ApiConflictResponse({
+    description: 'Pago pendiente, cancelado, fallido o importe incorrecto',
+  })
+  @ApiUnauthorizedResponse({ description: 'Referencia incorrecta' })
+  verify(@Body() dto: VerifyPaymentDto) {
+    return this.payments.verify(dto);
+  }
+
+  @Post('webhook')
+  @Header('Cache-Control', 'no-store')
+  @SkipThrottle()
+  @UseGuards(WebhookSignatureGuard)
+  @HttpCode(200)
+  @ApiExcludeEndpoint()
+  @ApiBearerAuth()
+  @ApiOkResponse({ description: 'Evento de QvaPay aceptado' })
+  webhook(@Body() dto: WebhookDto) {
+    return this.payments.handleWebhook(dto);
+  }
+}

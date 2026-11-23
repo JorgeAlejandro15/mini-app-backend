@@ -129,8 +129,8 @@ describe('PaymentsService', () => {
   });
 
   describe('verify', () => {
-    const paid = (orderId: string, amount = '0.99') => ({
-      uuid: 'tx-1',
+    const paid = (orderId: string, uuid: string, amount = '0.99') => ({
+      uuid,
       remoteId: orderId,
       amount,
       status: 'paid' as const,
@@ -139,7 +139,7 @@ describe('PaymentsService', () => {
     it('issues a permission when QvaPay confirms paid', async () => {
       const { store, qvapay, service } = setup();
       const created = await createOrder(service);
-      qvapay.setNextTransaction(paid(created.orderId));
+      qvapay.setNextTransaction(paid(created.orderId, created.transactionUuid));
 
       const result = await service.verify({
         orderId: created.orderId,
@@ -154,7 +154,7 @@ describe('PaymentsService', () => {
     it('repeating verify does not extend the expiration', async () => {
       const { qvapay, service, clock } = setup();
       const created = await createOrder(service);
-      qvapay.setNextTransaction(paid(created.orderId));
+      qvapay.setNextTransaction(paid(created.orderId, created.transactionUuid));
       const dto = {
         orderId: created.orderId,
         transactionUuid: created.transactionUuid,
@@ -175,7 +175,7 @@ describe('PaymentsService', () => {
         ...order,
         status: 'cancelled',
       }));
-      qvapay.setNextTransaction(paid(created.orderId));
+      qvapay.setNextTransaction(paid(created.orderId, created.transactionUuid));
 
       const result = await service.verify({
         orderId: created.orderId,
@@ -193,7 +193,7 @@ describe('PaymentsService', () => {
         ...catalog30d,
         priceCents: 999,
       });
-      qvapay.setNextTransaction(paid(created.orderId));
+      qvapay.setNextTransaction(paid(created.orderId, created.transactionUuid));
 
       await service.verify({
         orderId: created.orderId,
@@ -206,7 +206,9 @@ describe('PaymentsService', () => {
     it('an incorrect amount or remote_id issues no permission', async () => {
       const { store, qvapay, service } = setup();
       const created = await createOrder(service);
-      qvapay.setNextTransaction(paid(created.orderId, '9.99'));
+      qvapay.setNextTransaction(
+        paid(created.orderId, created.transactionUuid, '9.99'),
+      );
 
       await expectCode(
         service.verify({
@@ -227,18 +229,21 @@ describe('PaymentsService', () => {
       };
 
       qvapay.setNextTransaction({
-        ...paid(created.orderId),
+        ...paid(created.orderId, created.transactionUuid),
         status: 'pending',
       });
       await expectCode(service.verify(dto), 'PAYMENT_PENDING');
 
       qvapay.setNextTransaction({
-        ...paid(created.orderId),
+        ...paid(created.orderId, created.transactionUuid),
         status: 'cancelled',
       });
       await expectCode(service.verify(dto), 'PAYMENT_CANCELLED');
 
-      qvapay.setNextTransaction({ ...paid(created.orderId), status: 'failed' });
+      qvapay.setNextTransaction({
+        ...paid(created.orderId, created.transactionUuid),
+        status: 'failed',
+      });
       await expectCode(service.verify(dto), 'PAYMENT_FAILED');
 
       await store.updateOrder(created.orderId, (order) => ({
@@ -246,7 +251,7 @@ describe('PaymentsService', () => {
         invoiceExpiresAt: '2025-01-01T00:00:00.000Z',
       }));
       qvapay.setNextTransaction({
-        ...paid(created.orderId),
+        ...paid(created.orderId, created.transactionUuid),
         status: 'pending',
       });
       await expectCode(service.verify(dto), 'PAYMENT_EXPIRED');
@@ -257,25 +262,29 @@ describe('PaymentsService', () => {
   });
 
   describe('handleWebhook', () => {
-    const paidDto = (orderId: string) => ({
-      transaction_uuid: 'tx-1',
+    const paidDto = (orderId: string, uuid: string) => ({
+      transaction_uuid: uuid,
       remote_id: orderId,
       status: 'paid',
       amount: '0.99',
       updated_at: '2026-01-01T00:00:30Z',
     });
-    const dedupeKey = 'tx-1:paid:2026-01-01T00:00:30Z';
+    const dedupeKey = (uuid: string) => `${uuid}:paid:2026-01-01T00:00:30Z`;
 
     it('processes paid, saves the permission and marks dedupe afterwards', async () => {
       const { store, service } = setup();
       const created = await createOrder(service);
 
       await expect(
-        service.handleWebhook(paidDto(created.orderId)),
+        service.handleWebhook(
+          paidDto(created.orderId, created.transactionUuid),
+        ),
       ).resolves.toEqual({
         received: true,
       });
-      expect(await store.hasWebhookEvent(dedupeKey)).toBe(true);
+      expect(
+        await store.hasWebhookEvent(dedupeKey(created.transactionUuid)),
+      ).toBe(true);
       expect(await store.getPermission(created.orderId)).toMatch(/^eyJ/);
     });
 
@@ -283,9 +292,13 @@ describe('PaymentsService', () => {
       const { service } = setup();
       const created = await createOrder(service);
 
-      await service.handleWebhook(paidDto(created.orderId));
+      await service.handleWebhook(
+        paidDto(created.orderId, created.transactionUuid),
+      );
       await expect(
-        service.handleWebhook(paidDto(created.orderId)),
+        service.handleWebhook(
+          paidDto(created.orderId, created.transactionUuid),
+        ),
       ).resolves.toEqual({
         received: true,
         duplicate: true,
@@ -300,12 +313,14 @@ describe('PaymentsService', () => {
         transactionUuid: undefined,
       });
 
-      await service.handleWebhook(paidDto(created.orderId));
+      await service.handleWebhook(
+        paidDto(created.orderId, created.transactionUuid),
+      );
 
       expect((await store.getOrder(created.orderId))?.status).toBe('paid');
-      expect((await store.getOrderByTransaction('tx-1'))?.orderId).toBe(
-        created.orderId,
-      );
+      expect(
+        (await store.getOrderByTransaction(created.transactionUuid))?.orderId,
+      ).toBe(created.orderId);
     });
 
     it('paid wins over cancelled and cancelled never degrades paid', async () => {
@@ -317,13 +332,15 @@ describe('PaymentsService', () => {
       }));
 
       await expect(
-        service.handleWebhook(paidDto(created.orderId)),
+        service.handleWebhook(
+          paidDto(created.orderId, created.transactionUuid),
+        ),
       ).resolves.toEqual({
         received: true,
       });
       await expect(
         service.handleWebhook({
-          ...paidDto(created.orderId),
+          ...paidDto(created.orderId, created.transactionUuid),
           status: 'cancelled',
           updated_at: '2026-01-01T00:01:00Z',
         }),
@@ -339,10 +356,14 @@ describe('PaymentsService', () => {
         .mockRejectedValue(new Error('redis down'));
 
       await expectCode(
-        service.handleWebhook(paidDto(created.orderId)),
+        service.handleWebhook(
+          paidDto(created.orderId, created.transactionUuid),
+        ),
         'SERVICE_UNAVAILABLE',
       );
-      expect(await store.hasWebhookEvent(dedupeKey)).toBe(false);
+      expect(
+        await store.hasWebhookEvent(dedupeKey(created.transactionUuid)),
+      ).toBe(false);
     });
   });
 });

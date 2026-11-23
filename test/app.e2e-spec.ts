@@ -34,7 +34,7 @@ describe('Health (e2e)', () => {
     expect(body.status).toBe('ok');
     expect(body.checks.redis.status).toBe('not_configured');
     expect(body.checks.catalogStorage.status).toBe('not_configured');
-    expect(body.checks.payments.status).toBe('not_configured');
+    expect(body.checks.payments.status).toBe('configured');
   });
 
   it('devuelve un x-request-id UUID v4 distinto por petición', async () => {

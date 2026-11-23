@@ -4,9 +4,12 @@ import { RequestContextService } from '../logging/request-context.service';
 import { ErrorResponseFactory } from './error-response.factory';
 
 interface FilterResponse {
-  status(code: number): FilterResponse;
-  setHeader(name: string, value: string): void;
-  json(body: unknown): void;
+  status?: (code: number) => FilterResponse;
+  json?: (body: unknown) => void;
+  setHeader?: (name: string, value: string) => void;
+  code?: (code: number) => FilterResponse;
+  send?: (body: unknown) => void;
+  header?: (name: string, value: string) => FilterResponse;
 }
 
 @Catch()
@@ -23,12 +26,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const body = this.factory.toResponse(exception, requestId);
 
     this.context.setErrorCode(body.code);
-    response.setHeader('x-request-id', requestId);
-    response.setHeader('Cache-Control', 'no-store');
+    this.setHeader(response, 'x-request-id', requestId);
+    this.setHeader(response, 'Cache-Control', 'no-store');
     if (body.retryAfterSeconds !== undefined) {
-      response.setHeader('Retry-After', String(body.retryAfterSeconds));
+      this.setHeader(response, 'Retry-After', String(body.retryAfterSeconds));
     }
-    response.status(body.statusCode).json(body);
+
+    const withStatus = response.status
+      ? response.status(body.statusCode)
+      : response.code!(body.statusCode);
+    if (withStatus.json) withStatus.json(body);
+    else withStatus.send!(body);
 
     if (body.statusCode >= 500) {
       const cause =
@@ -49,5 +57,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
         'HTTP',
       );
     }
+  }
+
+  private setHeader(
+    response: FilterResponse,
+    name: string,
+    value: string,
+  ): void {
+    if (response.setHeader) {
+      response.setHeader(name, value);
+      return;
+    }
+    response.header?.(name, value);
   }
 }
