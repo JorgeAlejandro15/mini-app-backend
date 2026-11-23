@@ -1,11 +1,19 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppConfigService } from './common/config/app-config.service';
+import { AppLogger } from './common/logging/app-logger.service';
+import { RequestContextService } from './common/logging/request-context.service';
+import { RequestLifecycleHooks } from './common/logging/request-lifecycle.hooks';
 
 export function configureApp(
   app: NestFastifyApplication,
   config: AppConfigService,
 ): void {
+  const hooks = new RequestLifecycleHooks(
+    app.get(RequestContextService),
+    app.get(AppLogger),
+  );
+  hooks.register(app.getHttpAdapter().getInstance());
   app.setGlobalPrefix('api');
   app.enableCors({
     origin: config.value.http.corsOrigins,

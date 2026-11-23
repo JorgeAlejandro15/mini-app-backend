@@ -4,12 +4,14 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ConfigSetupModule } from './common/config/config.module';
 import { AppConfigService } from './common/config/app-config.service';
 import { ClockModule } from './common/clock/clock.module';
+import { LoggingModule } from './common/logging/logging.module';
 import { HealthModule } from './modules/health/health.module';
 
 @Module({
   imports: [
     ConfigSetupModule,
     ClockModule,
+    LoggingModule,
     ThrottlerModule.forRootAsync({
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => {

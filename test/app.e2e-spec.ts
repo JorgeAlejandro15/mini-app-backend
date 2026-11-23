@@ -36,6 +36,23 @@ describe('Health (e2e)', () => {
     expect(body.checks.payments.status).toBe('not_configured');
   });
 
+  it('devuelve un x-request-id UUID v4 distinto por petición', async () => {
+    const first = await request(app.getHttpServer())
+      .get('/api/health')
+      .expect(200);
+    const second = await request(app.getHttpServer())
+      .get('/api/health')
+      .expect(200);
+    const uuidV4 =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+    expect(first.headers['x-request-id']).toMatch(uuidV4);
+    expect(second.headers['x-request-id']).toMatch(uuidV4);
+    expect(first.headers['x-request-id']).not.toBe(
+      second.headers['x-request-id'],
+    );
+  });
+
   it('GET / responde 404', async () => {
     await request(app.getHttpServer()).get('/').expect(404);
   });
