@@ -1,11 +1,26 @@
+import { JwtService } from '@nestjs/jwt';
 import { AppConfigService } from '../../common/config/app-config.service';
 import { loadConfiguration } from '../../common/config/app.config';
 import { AppLogger } from '../../common/logging/app-logger.service';
 import { MemoryKeyValueStore } from '../../infrastructure/redis/memory-key-value-store';
+import { QvaPayError } from '../../infrastructure/qvapay/qvapay.errors';
 import { FakeQvaPayClient } from '../../../test/fakes/fake-qvapay-client';
 import { ProductsService } from '../products/products.service';
 import { PaymentStore } from './payment.store';
 import { PaymentsService } from './payments.service';
+import { PermissionService } from './permission.service';
+
+class FakeClock {
+  constructor(private current: Date) {}
+
+  now(): Date {
+    return this.current;
+  }
+
+  advanceMinutes(minutes: number): void {
+    this.current = new Date(this.current.getTime() + minutes * 60_000);
+  }
+}
 
 const expectCode = async (
   promise: Promise<unknown>,
@@ -19,87 +34,225 @@ const expectCode = async (
   }
 };
 
-describe('PaymentsService.create', () => {
+describe('PaymentsService', () => {
+  const secret = 'x'.repeat(32);
   const config = {
     value: loadConfiguration({
       NODE_ENV: 'test',
-      PERMISSION_SECRET: 'x'.repeat(32),
+      PERMISSION_SECRET: secret,
       QVAPAY_APP_ID: 'app-id',
       QVAPAY_APP_SECRET: 'app-secret',
     }),
   } as AppConfigService;
-  const clock = { now: () => new Date('2026-01-01T00:00:00.000Z') };
   const logger = { event: jest.fn() } as unknown as AppLogger;
 
   const setup = () => {
+    const clock = new FakeClock(new Date('2026-01-01T00:00:00.000Z'));
     const store = new PaymentStore(new MemoryKeyValueStore(clock));
     const qvapay = new FakeQvaPayClient();
+    const products = new ProductsService(config);
+    const permissions = new PermissionService(
+      config,
+      new JwtService({ secret, signOptions: { algorithm: 'HS256' } }),
+      clock,
+    );
     const service = new PaymentsService(
       store,
-      new ProductsService(config),
+      products,
       qvapay,
       config,
       clock,
       logger,
+      permissions,
     );
-    return { store, qvapay, service };
+    return { store, qvapay, products, service, clock };
   };
 
-  it('uses the server price and saves the order before calling QvaPay', async () => {
-    const { store, qvapay, service } = setup();
-    let savedBefore = false;
-    qvapay.onCreate = async (input) => {
-      savedBefore = Boolean(await store.getOrder(input.remoteId));
-    };
+  const createOrder = async (service: PaymentsService) =>
+    service.create({ productId: 'catalog-30d' });
 
-    const result = await service.create({ productId: 'catalog-30d' });
+  describe('create', () => {
+    it('uses the server price and saves the order before calling QvaPay', async () => {
+      const { store, qvapay, service } = setup();
+      let savedBefore = false;
+      qvapay.onCreate = async (input) => {
+        savedBefore = Boolean(await store.getOrder(input.remoteId));
+      };
 
-    expect(qvapay.calls[0].amount).toBe('0.99');
-    expect(qvapay.calls[0].remoteId).toBe(result.orderId);
-    expect(savedBefore).toBe(true);
+      const result = await createOrder(service);
+
+      expect(qvapay.calls[0].amount).toBe('0.99');
+      expect(qvapay.calls[0].remoteId).toBe(result.orderId);
+      expect(savedBefore).toBe(true);
+    });
+
+    it('reuses the response for the same idempotency key and product', async () => {
+      const { qvapay, service } = setup();
+      const first = await service.create({ productId: 'calculator' }, 'idem-1');
+      const second = await service.create(
+        { productId: 'calculator' },
+        'idem-1',
+      );
+      expect(second.orderId).toBe(first.orderId);
+      expect(qvapay.calls).toHaveLength(1);
+    });
+
+    it('rejects the same key with a different product', async () => {
+      const { service } = setup();
+      await service.create({ productId: 'calculator' }, 'idem-1');
+      await expectCode(
+        service.create({ productId: 'quote' }, 'idem-1'),
+        'IDEMPOTENCY_KEY_REUSED',
+      );
+    });
+
+    it('does not call QvaPay when the store fails first', async () => {
+      const { store, qvapay, service } = setup();
+      jest
+        .spyOn(store, 'saveOrder')
+        .mockRejectedValueOnce(new Error('redis down'));
+      await expectCode(
+        service.create({ productId: 'calculator' }),
+        'SERVICE_UNAVAILABLE',
+      );
+      expect(qvapay.calls).toHaveLength(0);
+    });
+
+    it('an early webhook leaves the order paid', async () => {
+      const { store, qvapay, service } = setup();
+      qvapay.onCreate = async (input) => {
+        await store.markPaid(input.remoteId, new Date().toISOString());
+      };
+      const result = await createOrder(service);
+      expect((await store.getOrder(result.orderId))?.status).toBe('paid');
+    });
   });
 
-  it('reuses the response for the same idempotency key and product', async () => {
-    const { qvapay, service } = setup();
+  describe('verify', () => {
+    const paid = (orderId: string, amount = '0.99') => ({
+      uuid: 'tx-1',
+      remoteId: orderId,
+      amount,
+      status: 'paid' as const,
+    });
 
-    const first = await service.create({ productId: 'calculator' }, 'idem-1');
-    const second = await service.create({ productId: 'calculator' }, 'idem-1');
+    it('issues a permission when QvaPay confirms paid', async () => {
+      const { store, qvapay, service } = setup();
+      const created = await createOrder(service);
+      qvapay.setNextTransaction(paid(created.orderId));
 
-    expect(second.orderId).toBe(first.orderId);
-    expect(qvapay.calls).toHaveLength(1);
-  });
+      const result = await service.verify({
+        orderId: created.orderId,
+        transactionUuid: created.transactionUuid,
+      });
 
-  it('rejects the same key with a different product', async () => {
-    const { service } = setup();
-    await service.create({ productId: 'calculator' }, 'idem-1');
+      expect(result.permission).toMatch(/^eyJ/);
+      expect(result.grants[0].type).toBe('catalog:publish');
+      expect((await store.getOrder(created.orderId))?.status).toBe('paid');
+    });
 
-    await expectCode(
-      service.create({ productId: 'quote' }, 'idem-1'),
-      'IDEMPOTENCY_KEY_REUSED',
-    );
-  });
+    it('repeating verify does not extend the expiration', async () => {
+      const { qvapay, service, clock } = setup();
+      const created = await createOrder(service);
+      qvapay.setNextTransaction(paid(created.orderId));
+      const dto = {
+        orderId: created.orderId,
+        transactionUuid: created.transactionUuid,
+      };
 
-  it('does not call QvaPay when the store fails first', async () => {
-    const { store, qvapay, service } = setup();
-    jest
-      .spyOn(store, 'saveOrder')
-      .mockRejectedValueOnce(new Error('redis down'));
+      const first = await service.verify(dto);
+      clock.advanceMinutes(10);
+      const second = await service.verify(dto);
 
-    await expectCode(
-      service.create({ productId: 'calculator' }),
-      'SERVICE_UNAVAILABLE',
-    );
-    expect(qvapay.calls).toHaveLength(0);
-  });
+      expect(second.permissionExpiresAt).toBe(first.permissionExpiresAt);
+      expect(second.permission).toBe(first.permission);
+    });
 
-  it('an early webhook leaves the order paid', async () => {
-    const { store, qvapay, service } = setup();
-    qvapay.onCreate = async (input) => {
-      await store.markPaid(input.remoteId, new Date().toISOString());
-    };
+    it('a late paid confirmation beats cancelled, failed or expired', async () => {
+      const { store, qvapay, service } = setup();
+      const created = await createOrder(service);
+      await store.updateOrder(created.orderId, (order) => ({
+        ...order,
+        status: 'cancelled',
+      }));
+      qvapay.setNextTransaction(paid(created.orderId));
 
-    const result = await service.create({ productId: 'calculator' });
+      const result = await service.verify({
+        orderId: created.orderId,
+        transactionUuid: created.transactionUuid,
+      });
 
-    expect((await store.getOrder(result.orderId))?.status).toBe('paid');
+      expect(result.status).toBe('paid');
+    });
+
+    it('a product price change does not alter the order snapshot', async () => {
+      const { products, qvapay, service, store } = setup();
+      const created = await createOrder(service);
+      const catalog30d = products.getById('catalog-30d');
+      jest.spyOn(products, 'getById').mockReturnValue({
+        ...catalog30d,
+        priceCents: 999,
+      });
+      qvapay.setNextTransaction(paid(created.orderId));
+
+      await service.verify({
+        orderId: created.orderId,
+        transactionUuid: created.transactionUuid,
+      });
+
+      expect((await store.getOrder(created.orderId))?.amountCents).toBe(99);
+    });
+
+    it('an incorrect amount or remote_id issues no permission', async () => {
+      const { store, qvapay, service } = setup();
+      const created = await createOrder(service);
+      qvapay.setNextTransaction(paid(created.orderId, '9.99'));
+
+      await expectCode(
+        service.verify({
+          orderId: created.orderId,
+          transactionUuid: created.transactionUuid,
+        }),
+        'PAYMENT_AMOUNT_MISMATCH',
+      );
+      expect(await store.getPermission(created.orderId)).toBeNull();
+    });
+
+    it('maps pending, cancelled, failed, expired and not found', async () => {
+      const { qvapay, service, store } = setup();
+      const created = await createOrder(service);
+      const dto = {
+        orderId: created.orderId,
+        transactionUuid: created.transactionUuid,
+      };
+
+      qvapay.setNextTransaction({
+        ...paid(created.orderId),
+        status: 'pending',
+      });
+      await expectCode(service.verify(dto), 'PAYMENT_PENDING');
+
+      qvapay.setNextTransaction({
+        ...paid(created.orderId),
+        status: 'cancelled',
+      });
+      await expectCode(service.verify(dto), 'PAYMENT_CANCELLED');
+
+      qvapay.setNextTransaction({ ...paid(created.orderId), status: 'failed' });
+      await expectCode(service.verify(dto), 'PAYMENT_FAILED');
+
+      await store.updateOrder(created.orderId, (order) => ({
+        ...order,
+        invoiceExpiresAt: '2025-01-01T00:00:00.000Z',
+      }));
+      qvapay.setNextTransaction({
+        ...paid(created.orderId),
+        status: 'pending',
+      });
+      await expectCode(service.verify(dto), 'PAYMENT_EXPIRED');
+
+      qvapay.setNextError(new QvaPayError('http', 'Not found', 404));
+      await expectCode(service.verify(dto), 'PAYMENT_NOT_FOUND');
+    });
   });
 });

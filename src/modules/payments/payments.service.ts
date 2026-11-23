@@ -4,16 +4,30 @@ import * as ConfigNS from '../../common/config/app-config.service';
 import * as ClockNS from '../../common/clock/clock';
 import * as LoggerNS from '../../common/logging/app-logger.service';
 import { AppError } from '../../common/errors/app-error';
-import { formatCents } from '../../common/utils/money';
+import { formatCents, parseMoneyToCents } from '../../common/utils/money';
 import { QVAPAY_CLIENT } from '../../infrastructure/qvapay/qvapay-client.port';
 import type { QvaPayClient } from '../../infrastructure/qvapay/qvapay-client.port';
+import type { QvaPayTransaction } from '../../infrastructure/qvapay/qvapay.types';
 import { QvaPayError } from '../../infrastructure/qvapay/qvapay.errors';
 import * as ProductsNS from '../products/products.service';
+import * as PermissionNS from './permission.service';
 import * as StoreNS from './payment.store';
 import { CreatePaymentResponse, PaymentOrder } from './payment-order';
+import { ProductId } from '../products/product.types';
+import { PermissionGrant } from './permission.types';
 import { CreatePaymentDto } from './dto/create-payment.dto';
+import { VerifyPaymentDto } from './dto/verify-payment.dto';
 
 export type { CreatePaymentResponse } from './payment-order';
+
+export interface VerifyPaymentResponse {
+  orderId: string;
+  productId: ProductId;
+  status: 'paid';
+  permission: string;
+  permissionExpiresAt: string;
+  grants: PermissionGrant[];
+}
 
 @Injectable()
 export class PaymentsService {
@@ -24,6 +38,7 @@ export class PaymentsService {
     private readonly config: ConfigNS.AppConfigService,
     private readonly clock: ClockNS.Clock,
     private readonly logger: LoggerNS.AppLogger,
+    private readonly permissions: PermissionNS.PermissionService,
   ) {}
 
   async create(
@@ -149,6 +164,115 @@ export class PaymentsService {
         );
       }
     }
+  }
+
+  async verify(dto: VerifyPaymentDto): Promise<VerifyPaymentResponse> {
+    const order = await this.store.getOrder(dto.orderId);
+    if (!order) throw new AppError('PAYMENT_NOT_FOUND');
+    if (order.transactionUuid !== dto.transactionUuid) {
+      throw new AppError('PAYMENT_REFERENCE_MISMATCH');
+    }
+
+    if (order.paidAt) {
+      if (
+        order.permissionExpiresAt &&
+        Date.parse(order.permissionExpiresAt) <= this.clock.now().getTime()
+      ) {
+        throw new AppError('PERMISSION_EXPIRED');
+      }
+      const issued = this.permissions.issue(order, new Date(order.paidAt));
+      const saved = await this.store.getPermission(order.orderId);
+      const permission =
+        saved ?? (await this.store.savePermission(order.orderId, issued.token));
+      return this.toVerifyResponse(order, permission, issued.grants);
+    }
+
+    let transaction: QvaPayTransaction;
+    try {
+      transaction = await this.qvapay.getTransaction(order.transactionUuid);
+    } catch (error) {
+      throw this.mapVerifyError(error);
+    }
+
+    if (
+      transaction.uuid !== order.transactionUuid ||
+      transaction.remoteId !== order.orderId
+    ) {
+      throw new AppError('PAYMENT_REFERENCE_MISMATCH');
+    }
+
+    let amountCents: number;
+    try {
+      amountCents = parseMoneyToCents(transaction.amount);
+    } catch {
+      throw new AppError('PAYMENT_AMOUNT_MISMATCH');
+    }
+    if (amountCents !== order.amountCents)
+      throw new AppError('PAYMENT_AMOUNT_MISMATCH');
+
+    if (transaction.status === 'paid') {
+      const paidAt = await this.store.markPaid(
+        order.orderId,
+        this.clock.now().toISOString(),
+      );
+      const issued = this.permissions.issue(order, new Date(paidAt));
+      const permission = await this.store.savePermission(
+        order.orderId,
+        issued.token,
+      );
+      await this.store.updateOrder(order.orderId, (current) => ({
+        ...current,
+        status: 'paid',
+        paidAt,
+        permissionExpiresAt: this.maxExpiry(issued.grants),
+      }));
+      this.logger.event('info', 'payment.verify.success', {
+        orderId: order.orderId,
+        productId: order.productId,
+      });
+      return this.toVerifyResponse(order, permission, issued.grants);
+    }
+
+    if (transaction.status === 'pending') {
+      if (Date.parse(order.invoiceExpiresAt) <= this.clock.now().getTime()) {
+        throw new AppError('PAYMENT_EXPIRED');
+      }
+      throw new AppError('PAYMENT_PENDING', { retryAfterSeconds: 5 });
+    }
+    if (transaction.status === 'cancelled')
+      throw new AppError('PAYMENT_CANCELLED');
+    if (transaction.status === 'failed') throw new AppError('PAYMENT_FAILED');
+    throw new AppError('PAYMENT_PROVIDER_ERROR');
+  }
+
+  private toVerifyResponse(
+    order: PaymentOrder,
+    permission: string,
+    grants: PermissionGrant[],
+  ): VerifyPaymentResponse {
+    return {
+      orderId: order.orderId,
+      productId: order.productId,
+      status: 'paid',
+      permission,
+      permissionExpiresAt: this.maxExpiry(grants),
+      grants,
+    };
+  }
+
+  private maxExpiry(grants: PermissionGrant[]): string {
+    return grants.reduce(
+      (max, grant) => (grant.expiresAt > max ? grant.expiresAt : max),
+      grants[0].expiresAt,
+    );
+  }
+
+  private mapVerifyError(error: unknown): AppError {
+    if (error instanceof AppError) return error;
+    if (error instanceof QvaPayError && error.httpStatus === 404) {
+      return new AppError('PAYMENT_NOT_FOUND');
+    }
+    return new AppError('PAYMENT_PROVIDER_ERROR');
   }
 
   private async markFailed(orderId: string): Promise<void> {
