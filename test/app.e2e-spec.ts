@@ -8,6 +8,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { AppConfigService } from '../src/common/config/app-config.service';
 import type { HealthResponse } from '../src/modules/health/health.service';
+import type { ErrorResponse } from '../src/common/errors/error-response.factory';
 
 describe('Health (e2e)', () => {
   let app: NestFastifyApplication;
@@ -55,6 +56,26 @@ describe('Health (e2e)', () => {
 
   it('GET / responde 404', async () => {
     await request(app.getHttpServer()).get('/').expect(404);
+  });
+
+  it('ruta desconocida responde el error seguro con x-request-id', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/no-existe')
+      .expect(404);
+    const body = res.body as ErrorResponse;
+
+    expect(body.code).toBe('ROUTE_NOT_FOUND');
+    expect(body.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.headers['x-request-id']).toBe(body.requestId);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(JSON.stringify(body)).not.toContain('Cannot GET');
+  });
+
+  it('método no permitido responde 404 ROUTE_NOT_FOUND', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/health')
+      .expect(404);
+    expect((res.body as ErrorResponse).code).toBe('ROUTE_NOT_FOUND');
   });
 
   afterEach(async () => {

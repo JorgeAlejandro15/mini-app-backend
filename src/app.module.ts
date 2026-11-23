@@ -5,6 +5,7 @@ import { ConfigSetupModule } from './common/config/config.module';
 import { AppConfigService } from './common/config/app-config.service';
 import { ClockModule } from './common/clock/clock.module';
 import { LoggingModule } from './common/logging/logging.module';
+import { ErrorsModule } from './common/errors/errors.module';
 import { HealthModule } from './modules/health/health.module';
 
 @Module({
@@ -12,6 +13,7 @@ import { HealthModule } from './modules/health/health.module';
     ConfigSetupModule,
     ClockModule,
     LoggingModule,
+    ErrorsModule,
     ThrottlerModule.forRootAsync({
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => {
