@@ -17,8 +17,15 @@ import { ProductId } from '../products/product.types';
 import { PermissionGrant } from './permission.types';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { VerifyPaymentDto } from './dto/verify-payment.dto';
+import { WebhookDto } from './dto/webhook.dto';
 
 export type { CreatePaymentResponse } from './payment-order';
+
+export interface WebhookResponse {
+  received: true;
+  duplicate?: true;
+  ignored?: true;
+}
 
 export interface VerifyPaymentResponse {
   orderId: string;
@@ -243,6 +250,85 @@ export class PaymentsService {
       throw new AppError('PAYMENT_CANCELLED');
     if (transaction.status === 'failed') throw new AppError('PAYMENT_FAILED');
     throw new AppError('PAYMENT_PROVIDER_ERROR');
+  }
+
+  async handleWebhook(dto: WebhookDto): Promise<WebhookResponse> {
+    try {
+      let order = await this.store.getOrderByTransaction(dto.transaction_uuid);
+      const foundByRemote = !order && Boolean(dto.remote_id);
+      if (!order && dto.remote_id)
+        order = await this.store.getOrder(dto.remote_id);
+      if (!order) return { received: true, ignored: true };
+
+      if (foundByRemote) {
+        if (
+          order.transactionUuid &&
+          order.transactionUuid !== dto.transaction_uuid
+        ) {
+          throw new AppError('PAYMENT_REFERENCE_MISMATCH');
+        }
+        await this.store.bindTransaction(dto.transaction_uuid, order.orderId);
+      }
+      if (dto.remote_id && dto.remote_id !== order.orderId) {
+        throw new AppError('PAYMENT_REFERENCE_MISMATCH');
+      }
+
+      let amountCents: number;
+      try {
+        amountCents = parseMoneyToCents(dto.amount);
+      } catch {
+        throw new AppError('PAYMENT_AMOUNT_MISMATCH');
+      }
+      if (amountCents !== order.amountCents)
+        throw new AppError('PAYMENT_AMOUNT_MISMATCH');
+
+      const key = `${dto.transaction_uuid}:${dto.status}:${dto.updated_at}`;
+      if (await this.store.hasWebhookEvent(key)) {
+        return { received: true, duplicate: true };
+      }
+
+      if (dto.status === 'paid') {
+        const paidAt = await this.store.markPaid(order.orderId, dto.updated_at);
+        const issued = this.permissions.issue(order, new Date(paidAt));
+        try {
+          await this.store.savePermission(order.orderId, issued.token);
+        } catch {
+          throw new AppError('SERVICE_UNAVAILABLE');
+        }
+        await this.store.updateOrder(order.orderId, (current) => ({
+          ...current,
+          status: 'paid',
+          paidAt,
+          permissionExpiresAt: this.maxExpiry(issued.grants),
+        }));
+        await this.store.markWebhookEvent(key);
+        this.logger.event('info', 'payment.webhook.processed', {
+          orderId: order.orderId,
+          productId: order.productId,
+        });
+        return { received: true };
+      }
+
+      if (dto.status === 'cancelled' || dto.status === 'failed') {
+        await this.store.updateOrder(order.orderId, (current) =>
+          current.status === 'paid'
+            ? current
+            : { ...current, status: dto.status as 'cancelled' | 'failed' },
+        );
+      } else if (dto.status === 'pending') {
+        await this.store.updateOrder(order.orderId, (current) =>
+          current.status === 'paid' ? current : current,
+        );
+      } else {
+        return { received: true, ignored: true };
+      }
+
+      await this.store.markWebhookEvent(key);
+      return { received: true };
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError('SERVICE_UNAVAILABLE');
+    }
   }
 
   private toVerifyResponse(

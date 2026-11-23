@@ -255,4 +255,94 @@ describe('PaymentsService', () => {
       await expectCode(service.verify(dto), 'PAYMENT_NOT_FOUND');
     });
   });
+
+  describe('handleWebhook', () => {
+    const paidDto = (orderId: string) => ({
+      transaction_uuid: 'tx-1',
+      remote_id: orderId,
+      status: 'paid',
+      amount: '0.99',
+      updated_at: '2026-01-01T00:00:30Z',
+    });
+    const dedupeKey = 'tx-1:paid:2026-01-01T00:00:30Z';
+
+    it('processes paid, saves the permission and marks dedupe afterwards', async () => {
+      const { store, service } = setup();
+      const created = await createOrder(service);
+
+      await expect(
+        service.handleWebhook(paidDto(created.orderId)),
+      ).resolves.toEqual({
+        received: true,
+      });
+      expect(await store.hasWebhookEvent(dedupeKey)).toBe(true);
+      expect(await store.getPermission(created.orderId)).toMatch(/^eyJ/);
+    });
+
+    it('a duplicate responds duplicate without reissuing', async () => {
+      const { service } = setup();
+      const created = await createOrder(service);
+
+      await service.handleWebhook(paidDto(created.orderId));
+      await expect(
+        service.handleWebhook(paidDto(created.orderId)),
+      ).resolves.toEqual({
+        received: true,
+        duplicate: true,
+      });
+    });
+
+    it('resolves an early webhook by remote_id', async () => {
+      const { store, service } = setup();
+      const created = await createOrder(service);
+      await store.saveOrder({
+        ...(await store.getOrder(created.orderId))!,
+        transactionUuid: undefined,
+      });
+
+      await service.handleWebhook(paidDto(created.orderId));
+
+      expect((await store.getOrder(created.orderId))?.status).toBe('paid');
+      expect((await store.getOrderByTransaction('tx-1'))?.orderId).toBe(
+        created.orderId,
+      );
+    });
+
+    it('paid wins over cancelled and cancelled never degrades paid', async () => {
+      const { store, service } = setup();
+      const created = await createOrder(service);
+      await store.updateOrder(created.orderId, (order) => ({
+        ...order,
+        status: 'cancelled',
+      }));
+
+      await expect(
+        service.handleWebhook(paidDto(created.orderId)),
+      ).resolves.toEqual({
+        received: true,
+      });
+      await expect(
+        service.handleWebhook({
+          ...paidDto(created.orderId),
+          status: 'cancelled',
+          updated_at: '2026-01-01T00:01:00Z',
+        }),
+      ).resolves.toEqual({ received: true });
+      expect((await store.getOrder(created.orderId))?.status).toBe('paid');
+    });
+
+    it('a permission save failure responds 5xx and writes no dedupe', async () => {
+      const { store, service } = setup();
+      const created = await createOrder(service);
+      jest
+        .spyOn(store, 'savePermission')
+        .mockRejectedValue(new Error('redis down'));
+
+      await expectCode(
+        service.handleWebhook(paidDto(created.orderId)),
+        'SERVICE_UNAVAILABLE',
+      );
+      expect(await store.hasWebhookEvent(dedupeKey)).toBe(false);
+    });
+  });
 });

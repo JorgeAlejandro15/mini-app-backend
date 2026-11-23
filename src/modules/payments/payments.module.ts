@@ -5,6 +5,8 @@ import { ProductsModule } from '../products/products.module';
 import { PaymentStore } from './payment.store';
 import { PaymentsService } from './payments.service';
 import { PermissionService } from './permission.service';
+import { WebhookSignatureGuard } from './webhook-signature.guard';
+import { WebhookSignatureService } from './webhook-signature.service';
 
 @Module({
   imports: [
@@ -19,7 +21,19 @@ import { PermissionService } from './permission.service';
       }),
     }),
   ],
-  providers: [PaymentStore, PermissionService, PaymentsService],
-  exports: [PaymentStore, PermissionService, PaymentsService],
+  providers: [
+    PaymentStore,
+    PermissionService,
+    PaymentsService,
+    WebhookSignatureService,
+    WebhookSignatureGuard,
+  ],
+  exports: [
+    PaymentStore,
+    PermissionService,
+    PaymentsService,
+    WebhookSignatureService,
+    WebhookSignatureGuard,
+  ],
 })
 export class PaymentsModule {}
