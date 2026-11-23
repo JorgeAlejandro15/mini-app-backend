@@ -22,7 +22,7 @@
   "dependencies": {
     "@nestjs/cache-manager": "^12.0.5",
     "@nestjs/common": "^11.0.1",
-    "@nestjs/config": "^12.1.1",
+    "@nestjs/config": "4.0.4",
     "@nestjs/core": "^11.0.1",
     "@nestjs/event-emitter": "^12.0.3",
     "@nestjs/idempotency": "^0.0.4",

@@ -1,0 +1,340 @@
+import { plainToInstance, Transform } from 'class-transformer';
+import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  validateSync,
+} from 'class-validator';
+
+export interface EnvironmentVariables {
+  NODE_ENV: 'development' | 'test' | 'production';
+  PORT: number;
+  PERMISSION_SECRET: string;
+  QVAPAY_APP_ID?: string;
+  QVAPAY_APP_SECRET?: string;
+  QVAPAY_API_BASE_URL: string;
+  QVAPAY_WEBHOOK_URL?: string;
+  QVAPAY_WEBHOOK_TOLERANCE_SECONDS: number;
+  QVAPAY_TIMEOUT_MS: number;
+  QVAPAY_INVOICE_TTL_MINUTES: number;
+  PRICE_CALCULATOR_CENTS: number;
+  PRICE_CATALOG_30D_CENTS: number;
+  PRICE_CATALOG_90D_CENTS: number;
+  PRICE_QUOTE_CENTS: number;
+  PRICE_QUOTE_PACK_5_CENTS: number;
+  PRICE_ENTREPRENEUR_PACK_CENTS: number;
+  PERMISSION_CALCULATOR_TTL_MINUTES: number;
+  PERMISSION_QUOTES_TTL_MINUTES: number;
+  PERMISSION_CATALOG_TTL_MINUTES: number;
+  REDIS_URL?: string;
+  REDIS_KEY_PREFIX: string;
+  R2_ACCOUNT_ID?: string;
+  R2_ACCESS_KEY_ID?: string;
+  R2_SECRET_ACCESS_KEY?: string;
+  R2_BUCKET?: string;
+  R2_ENDPOINT?: string;
+  CATALOG_STORAGE_DRIVER: 'auto' | 'memory' | 'r2';
+  PUBLIC_CATALOG_BASE_URL: string;
+  CORS_ORIGINS: string[];
+  TRUST_PROXY: boolean;
+  THROTTLE_TTL_SECONDS: number;
+  THROTTLE_LIMIT: number;
+  THROTTLE_CREATE_LIMIT: number;
+  THROTTLE_VERIFY_LIMIT: number;
+  THROTTLE_PUBLISH_LIMIT: number;
+  SWAGGER_ENABLED: boolean;
+  LOG_LEVEL: 'debug' | 'info' | 'warn' | 'error';
+}
+
+const numberWithDefault =
+  (fallback: number) =>
+  ({ value }: { value: unknown }) =>
+    value === undefined || value === '' ? fallback : Number(value);
+
+const booleanWithDefault =
+  (fallback: boolean) =>
+  ({ value }: { value: unknown }) =>
+    value === undefined || value === ''
+      ? fallback
+      : value === true || value === 'true';
+
+const DEFAULTS: Partial<EnvironmentVariables> = {
+  NODE_ENV: 'development',
+  PORT: 3000,
+  TRUST_PROXY: false,
+  QVAPAY_API_BASE_URL: 'https://api.qvapay.com',
+  QVAPAY_WEBHOOK_TOLERANCE_SECONDS: 300,
+  QVAPAY_TIMEOUT_MS: 10000,
+  QVAPAY_INVOICE_TTL_MINUTES: 15,
+  PRICE_CALCULATOR_CENTS: 19,
+  PRICE_CATALOG_30D_CENTS: 99,
+  PRICE_CATALOG_90D_CENTS: 149,
+  PRICE_QUOTE_CENTS: 15,
+  PRICE_QUOTE_PACK_5_CENTS: 49,
+  PRICE_ENTREPRENEUR_PACK_CENTS: 149,
+  PERMISSION_CALCULATOR_TTL_MINUTES: 60,
+  PERMISSION_QUOTES_TTL_MINUTES: 1440,
+  PERMISSION_CATALOG_TTL_MINUTES: 10080,
+  REDIS_KEY_PREFIX: 'qv',
+  CATALOG_STORAGE_DRIVER: 'auto',
+  PUBLIC_CATALOG_BASE_URL: 'http://localhost:5173/catalogo',
+  CORS_ORIGINS: ['http://localhost:5173'],
+  THROTTLE_TTL_SECONDS: 60,
+  THROTTLE_LIMIT: 60,
+  THROTTLE_CREATE_LIMIT: 10,
+  THROTTLE_VERIFY_LIMIT: 30,
+  THROTTLE_PUBLISH_LIMIT: 5,
+  SWAGGER_ENABLED: true,
+  LOG_LEVEL: 'info',
+};
+
+class EnvSchema implements EnvironmentVariables {
+  @Transform(booleanWithDefault(false))
+  @IsBoolean()
+  TRUST_PROXY!: boolean;
+
+  @Transform(numberWithDefault(3000))
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  PORT!: number;
+
+  @IsString()
+  @MinLength(32)
+  PERMISSION_SECRET!: string;
+
+  @IsIn(['development', 'test', 'production'])
+  NODE_ENV!: 'development' | 'test' | 'production';
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  QVAPAY_APP_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  QVAPAY_APP_SECRET?: string;
+
+  @Transform(
+    ({ value }: { value: unknown }) => value ?? 'https://api.qvapay.com',
+  )
+  @Matches(/^https:\/\//)
+  QVAPAY_API_BASE_URL!: string;
+
+  @IsOptional()
+  @Matches(/^https:\/\//)
+  QVAPAY_WEBHOOK_URL?: string;
+
+  @Transform(numberWithDefault(300))
+  @IsInt()
+  @Min(30)
+  @Max(900)
+  QVAPAY_WEBHOOK_TOLERANCE_SECONDS!: number;
+
+  @Transform(numberWithDefault(10000))
+  @IsInt()
+  @Min(1000)
+  @Max(30000)
+  QVAPAY_TIMEOUT_MS!: number;
+
+  @Transform(numberWithDefault(15))
+  @IsInt()
+  @Min(5)
+  @Max(60)
+  QVAPAY_INVOICE_TTL_MINUTES!: number;
+
+  @Transform(numberWithDefault(19))
+  @IsInt()
+  @Min(1)
+  PRICE_CALCULATOR_CENTS!: number;
+
+  @Transform(numberWithDefault(99))
+  @IsInt()
+  @Min(1)
+  PRICE_CATALOG_30D_CENTS!: number;
+
+  @Transform(numberWithDefault(149))
+  @IsInt()
+  @Min(1)
+  PRICE_CATALOG_90D_CENTS!: number;
+
+  @Transform(numberWithDefault(15))
+  @IsInt()
+  @Min(1)
+  PRICE_QUOTE_CENTS!: number;
+
+  @Transform(numberWithDefault(49))
+  @IsInt()
+  @Min(1)
+  PRICE_QUOTE_PACK_5_CENTS!: number;
+
+  @Transform(numberWithDefault(149))
+  @IsInt()
+  @Min(1)
+  PRICE_ENTREPRENEUR_PACK_CENTS!: number;
+
+  @Transform(numberWithDefault(60))
+  @IsInt()
+  @Min(5)
+  @Max(1440)
+  PERMISSION_CALCULATOR_TTL_MINUTES!: number;
+
+  @Transform(numberWithDefault(1440))
+  @IsInt()
+  @Min(60)
+  @Max(10080)
+  PERMISSION_QUOTES_TTL_MINUTES!: number;
+
+  @Transform(numberWithDefault(10080))
+  @IsInt()
+  @Min(60)
+  @Max(10080)
+  PERMISSION_CATALOG_TTL_MINUTES!: number;
+
+  @IsOptional()
+  @Matches(/^rediss?:\/\//)
+  REDIS_URL?: string;
+
+  @Transform(({ value }: { value: unknown }) => value ?? 'qv')
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32)
+  REDIS_KEY_PREFIX!: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_ACCOUNT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_ACCESS_KEY_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_SECRET_ACCESS_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_BUCKET?: string;
+
+  @IsOptional()
+  @Matches(/^https:\/\//)
+  R2_ENDPOINT?: string;
+
+  @Transform(({ value }: { value: unknown }) => value ?? 'auto')
+  @IsIn(['auto', 'memory', 'r2'])
+  CATALOG_STORAGE_DRIVER!: 'auto' | 'memory' | 'r2';
+
+  @Transform(
+    ({ value }: { value: unknown }) =>
+      value ?? 'http://localhost:5173/catalogo',
+  )
+  @IsString()
+  @IsNotEmpty()
+  PUBLIC_CATALOG_BASE_URL!: string;
+
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string'
+      ? value
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean)
+      : Array.isArray(value)
+        ? (value as string[])
+        : ['http://localhost:5173'],
+  )
+  @IsArray()
+  CORS_ORIGINS!: string[];
+
+  @Transform(numberWithDefault(60))
+  @IsInt()
+  @Min(1)
+  THROTTLE_TTL_SECONDS!: number;
+
+  @Transform(numberWithDefault(60))
+  @IsInt()
+  @Min(1)
+  THROTTLE_LIMIT!: number;
+
+  @Transform(numberWithDefault(10))
+  @IsInt()
+  @Min(1)
+  THROTTLE_CREATE_LIMIT!: number;
+
+  @Transform(numberWithDefault(30))
+  @IsInt()
+  @Min(1)
+  THROTTLE_VERIFY_LIMIT!: number;
+
+  @Transform(numberWithDefault(5))
+  @IsInt()
+  @Min(1)
+  THROTTLE_PUBLISH_LIMIT!: number;
+
+  @Transform(booleanWithDefault(true))
+  @IsBoolean()
+  SWAGGER_ENABLED!: boolean;
+
+  @Transform(({ value }: { value: unknown }) => value ?? 'info')
+  @IsIn(['debug', 'info', 'warn', 'error'])
+  LOG_LEVEL!: 'debug' | 'info' | 'warn' | 'error';
+}
+
+export function validateEnv(
+  config: Record<string, unknown>,
+): EnvironmentVariables {
+  const env = plainToInstance(EnvSchema, { ...DEFAULTS, ...config });
+  const errors = validateSync(env, {
+    whitelist: false,
+    forbidUnknownValues: true,
+  });
+  const productionErrors: string[] = [];
+
+  if (env.NODE_ENV === 'production') {
+    const required: Array<keyof EnvironmentVariables> = [
+      'QVAPAY_APP_ID',
+      'QVAPAY_APP_SECRET',
+      'REDIS_URL',
+      'R2_ACCOUNT_ID',
+      'R2_ACCESS_KEY_ID',
+      'R2_SECRET_ACCESS_KEY',
+      'R2_BUCKET',
+    ];
+    for (const key of required) {
+      if (env[key] === undefined || env[key] === '')
+        productionErrors.push(`${key} is required`);
+    }
+    if (env.CATALOG_STORAGE_DRIVER === 'memory') {
+      productionErrors.push(
+        'CATALOG_STORAGE_DRIVER cannot be memory in production',
+      );
+    }
+  }
+
+  if (errors.length > 0 || productionErrors.length > 0) {
+    const detail = [
+      ...errors.map(
+        (error) =>
+          `${error.property}: ${Object.values(error.constraints ?? {}).join(', ')}`,
+      ),
+      ...productionErrors,
+    ].join('; ');
+    throw new Error(`Invalid environment configuration: ${detail}`);
+  }
+
+  return env;
+}

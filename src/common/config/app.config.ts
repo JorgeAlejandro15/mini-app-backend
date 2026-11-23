@@ -1,0 +1,132 @@
+import { registerAs } from '@nestjs/config';
+
+export interface AppConfig {
+  nodeEnv: 'development' | 'test' | 'production';
+  port: number;
+  logLevel: 'debug' | 'info' | 'warn' | 'error';
+  permission: {
+    secret: string;
+    issuer: 'qvatools';
+    audience: 'qvatools-permission';
+    calculatorTtlMinutes: number;
+    quotesTtlMinutes: number;
+    catalogTtlMinutes: number;
+  };
+  qvapay: {
+    appId?: string;
+    appSecret?: string;
+    apiBaseUrl: string;
+    webhookUrl?: string;
+    webhookToleranceSeconds: number;
+    timeoutMs: number;
+    invoiceTtlMinutes: number;
+    configured: boolean;
+  };
+  prices: {
+    calculator: number;
+    catalog30d: number;
+    catalog90d: number;
+    quote: number;
+    quotePack5: number;
+    entrepreneurPack: number;
+  };
+  redis: { url?: string; keyPrefix: string };
+  storage: {
+    driver: 'auto' | 'memory' | 'r2';
+    accountId?: string;
+    accessKeyId?: string;
+    secretAccessKey?: string;
+    bucket?: string;
+    endpoint?: string;
+    publicCatalogBaseUrl: string;
+  };
+  http: {
+    corsOrigins: string[];
+    trustProxy: boolean;
+    throttleTtlSeconds: number;
+    throttleLimit: number;
+    throttleCreateLimit: number;
+    throttleVerifyLimit: number;
+    throttlePublishLimit: number;
+  };
+  swaggerEnabled: boolean;
+}
+
+export function loadConfiguration(
+  values: Record<string, unknown> = process.env,
+): AppConfig {
+  const get = <T>(key: string): T | undefined => values[key] as T | undefined;
+  const number = (key: string, fallback: number): number =>
+    get<number>(key) ?? fallback;
+
+  const appId = get<string>('QVAPAY_APP_ID');
+  const appSecret = get<string>('QVAPAY_APP_SECRET');
+  const accountId = get<string>('R2_ACCOUNT_ID');
+
+  return {
+    nodeEnv: get<AppConfig['nodeEnv']>('NODE_ENV') ?? 'development',
+    port: number('PORT', 3000),
+    logLevel: get<AppConfig['logLevel']>('LOG_LEVEL') ?? 'info',
+    permission: {
+      secret: get<string>('PERMISSION_SECRET') ?? '',
+      issuer: 'qvatools',
+      audience: 'qvatools-permission',
+      calculatorTtlMinutes: number('PERMISSION_CALCULATOR_TTL_MINUTES', 60),
+      quotesTtlMinutes: number('PERMISSION_QUOTES_TTL_MINUTES', 1440),
+      catalogTtlMinutes: number('PERMISSION_CATALOG_TTL_MINUTES', 10080),
+    },
+    qvapay: {
+      appId,
+      appSecret,
+      apiBaseUrl:
+        get<string>('QVAPAY_API_BASE_URL') ?? 'https://api.qvapay.com',
+      webhookUrl: get<string>('QVAPAY_WEBHOOK_URL'),
+      webhookToleranceSeconds: number('QVAPAY_WEBHOOK_TOLERANCE_SECONDS', 300),
+      timeoutMs: number('QVAPAY_TIMEOUT_MS', 10000),
+      invoiceTtlMinutes: number('QVAPAY_INVOICE_TTL_MINUTES', 15),
+      configured: Boolean(appId && appSecret),
+    },
+    prices: {
+      calculator: number('PRICE_CALCULATOR_CENTS', 19),
+      catalog30d: number('PRICE_CATALOG_30D_CENTS', 99),
+      catalog90d: number('PRICE_CATALOG_90D_CENTS', 149),
+      quote: number('PRICE_QUOTE_CENTS', 15),
+      quotePack5: number('PRICE_QUOTE_PACK_5_CENTS', 49),
+      entrepreneurPack: number('PRICE_ENTREPRENEUR_PACK_CENTS', 149),
+    },
+    redis: {
+      url: get<string>('REDIS_URL'),
+      keyPrefix: get<string>('REDIS_KEY_PREFIX') ?? 'qv',
+    },
+    storage: {
+      driver:
+        get<AppConfig['storage']['driver']>('CATALOG_STORAGE_DRIVER') ?? 'auto',
+      accountId,
+      accessKeyId: get<string>('R2_ACCESS_KEY_ID'),
+      secretAccessKey: get<string>('R2_SECRET_ACCESS_KEY'),
+      bucket: get<string>('R2_BUCKET'),
+      endpoint:
+        get<string>('R2_ENDPOINT') ??
+        (accountId
+          ? `https://${accountId}.r2.cloudflarestorage.com`
+          : undefined),
+      publicCatalogBaseUrl:
+        get<string>('PUBLIC_CATALOG_BASE_URL') ??
+        'http://localhost:5173/catalogo',
+    },
+    http: {
+      corsOrigins: get<string[]>('CORS_ORIGINS') ?? ['http://localhost:5173'],
+      trustProxy: get<boolean>('TRUST_PROXY') ?? false,
+      throttleTtlSeconds: number('THROTTLE_TTL_SECONDS', 60),
+      throttleLimit: number('THROTTLE_LIMIT', 60),
+      throttleCreateLimit: number('THROTTLE_CREATE_LIMIT', 10),
+      throttleVerifyLimit: number('THROTTLE_VERIFY_LIMIT', 30),
+      throttlePublishLimit: number('THROTTLE_PUBLISH_LIMIT', 5),
+    },
+    swaggerEnabled: get<boolean>('SWAGGER_ENABLED') ?? true,
+  };
+}
+
+export const appConfig = registerAs('app', () =>
+  loadConfiguration(process.env),
+);
