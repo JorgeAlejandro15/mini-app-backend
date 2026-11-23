@@ -21,4 +21,18 @@ describe('loadConfiguration', () => {
     expect(config.prices.catalog30d).toBe(99);
     expect(config.storage.driver).toBe('auto');
   });
+
+  it('coerces raw process.env strings into typed values', () => {
+    const config = loadConfiguration({
+      SWAGGER_ENABLED: 'false',
+      TRUST_PROXY: 'false',
+      THROTTLE_LIMIT: '7',
+      CORS_ORIGINS: 'http://a.test',
+    });
+
+    expect(config.swaggerEnabled).toBe(false);
+    expect(config.http.trustProxy).toBe(false);
+    expect(config.http.throttleLimit).toBe(7);
+    expect(config.http.corsOrigins).toEqual(['http://a.test']);
+  });
 });

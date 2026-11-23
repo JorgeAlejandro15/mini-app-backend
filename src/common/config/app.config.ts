@@ -56,8 +56,28 @@ export function loadConfiguration(
   values: Record<string, unknown> = process.env,
 ): AppConfig {
   const get = <T>(key: string): T | undefined => values[key] as T | undefined;
-  const number = (key: string, fallback: number): number =>
-    get<number>(key) ?? fallback;
+  const number = (key: string, fallback: number): number => {
+    const raw = values[key];
+    if (raw === undefined || raw === '') return fallback;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+  const bool = (key: string, fallback: boolean): boolean => {
+    const raw = values[key];
+    if (raw === undefined || raw === '') return fallback;
+    return raw === true || raw === 'true';
+  };
+  const stringList = (key: string, fallback: string[]): string[] => {
+    const raw = values[key];
+    if (Array.isArray(raw)) return raw as string[];
+    if (typeof raw === 'string') {
+      return raw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+    return fallback;
+  };
 
   const appId = get<string>('QVAPAY_APP_ID');
   const appSecret = get<string>('QVAPAY_APP_SECRET');
@@ -115,15 +135,15 @@ export function loadConfiguration(
         'http://localhost:5173/catalogo',
     },
     http: {
-      corsOrigins: get<string[]>('CORS_ORIGINS') ?? ['http://localhost:5173'],
-      trustProxy: get<boolean>('TRUST_PROXY') ?? false,
+      corsOrigins: stringList('CORS_ORIGINS', ['http://localhost:5173']),
+      trustProxy: bool('TRUST_PROXY', false),
       throttleTtlSeconds: number('THROTTLE_TTL_SECONDS', 60),
       throttleLimit: number('THROTTLE_LIMIT', 60),
       throttleCreateLimit: number('THROTTLE_CREATE_LIMIT', 10),
       throttleVerifyLimit: number('THROTTLE_VERIFY_LIMIT', 30),
       throttlePublishLimit: number('THROTTLE_PUBLISH_LIMIT', 5),
     },
-    swaggerEnabled: get<boolean>('SWAGGER_ENABLED') ?? true,
+    swaggerEnabled: bool('SWAGGER_ENABLED', true),
   };
 }
 

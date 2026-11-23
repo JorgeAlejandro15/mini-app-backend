@@ -1,11 +1,47 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ConfigSetupModule } from './common/config/config.module';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
+import { AppConfigService } from './common/config/app-config.service';
+import { ClockModule } from './common/clock/clock.module';
+import { HealthModule } from './modules/health/health.module';
 
 @Module({
-  imports: [ConfigSetupModule],
-  controllers: [AppController],
-  providers: [AppService],
+  imports: [
+    ConfigSetupModule,
+    ClockModule,
+    ThrottlerModule.forRootAsync({
+      inject: [AppConfigService],
+      useFactory: (config: AppConfigService) => {
+        const http = config.value.http;
+        return {
+          throttlers: [
+            {
+              name: 'default',
+              ttl: http.throttleTtlSeconds * 1000,
+              limit: http.throttleLimit,
+            },
+            {
+              name: 'create',
+              ttl: http.throttleTtlSeconds * 1000,
+              limit: http.throttleCreateLimit,
+            },
+            {
+              name: 'verify',
+              ttl: http.throttleTtlSeconds * 1000,
+              limit: http.throttleVerifyLimit,
+            },
+            {
+              name: 'publish',
+              ttl: http.throttleTtlSeconds * 1000,
+              limit: http.throttlePublishLimit,
+            },
+          ],
+        };
+      },
+    }),
+    HealthModule,
+  ],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}
