@@ -8,6 +8,7 @@ import { LoggingModule } from './common/logging/logging.module';
 import { ErrorsModule } from './common/errors/errors.module';
 import { HealthModule } from './modules/health/health.module';
 import { ProductsModule } from './modules/products/products.module';
+import { RedisModule } from './infrastructure/redis/redis.module';
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { ProductsModule } from './modules/products/products.module';
     ClockModule,
     LoggingModule,
     ErrorsModule,
+    RedisModule,
     ThrottlerModule.forRootAsync({
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => {
