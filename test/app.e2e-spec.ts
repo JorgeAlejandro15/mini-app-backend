@@ -32,7 +32,7 @@ describe('Health (e2e)', () => {
       .expect(200);
     const body = res.body as HealthResponse;
     expect(body.status).toBe('ok');
-    expect(body.checks.redis.status).toBe('not_configured');
+    expect(body.checks.redis).toEqual({ status: 'ok', driver: 'memory' });
     expect(body.checks.catalogStorage.status).toBe('not_configured');
     expect(body.checks.payments.status).toBe('configured');
   });

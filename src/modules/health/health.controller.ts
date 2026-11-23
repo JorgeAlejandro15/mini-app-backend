@@ -13,7 +13,7 @@ export class HealthController {
   @Get()
   @Header('Cache-Control', 'no-store')
   @ApiOkResponse({ description: 'Estado del backend' })
-  check(): HealthResponse {
+  check(): Promise<HealthResponse> {
     return this.health.check();
   }
 }
