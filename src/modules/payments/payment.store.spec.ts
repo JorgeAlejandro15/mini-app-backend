@@ -1,0 +1,72 @@
+import { MemoryKeyValueStore } from '../../infrastructure/redis/memory-key-value-store';
+import { PaymentOrder } from './payment-order';
+import { PaymentStore } from './payment.store';
+
+const clock = { now: () => new Date('2026-01-01T00:00:00.000Z') };
+
+const order: PaymentOrder = {
+  orderId: 'order-1',
+  productId: 'catalog-30d',
+  amountCents: 99,
+  currency: 'USD',
+  grants: [{ type: 'catalog:publish', days: 30, ttlMinutes: 10080 }],
+  status: 'creating',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  invoiceExpiresAt: '2026-01-01T00:15:00.000Z',
+};
+
+describe('PaymentStore', () => {
+  it('marks an order paid idempotently with the same paidAt', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    await store.saveOrder(order);
+
+    const first = await store.markPaid('order-1', '2026-01-01T00:05:00.000Z');
+    const second = await store.markPaid('order-1', '2026-01-01T00:06:00.000Z');
+
+    expect(first).toBe('2026-01-01T00:05:00.000Z');
+    expect(second).toBe('2026-01-01T00:05:00.000Z');
+  });
+
+  it('updateOrder never downgrades a paid order', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    await store.saveOrder({
+      ...order,
+      status: 'paid',
+      paidAt: '2026-01-01T00:05:00.000Z',
+    });
+
+    await store.updateOrder('order-1', (current) => ({
+      ...current,
+      status: 'cancelled',
+    }));
+
+    expect((await store.getOrder('order-1'))?.status).toBe('paid');
+  });
+
+  it('binds a transaction uuid to its order', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    await store.saveOrder(order);
+
+    await store.bindTransaction('tx-1', 'order-1');
+
+    expect((await store.getOrderByTransaction('tx-1'))?.orderId).toBe(
+      'order-1',
+    );
+  });
+
+  it('saves a permission only once', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+
+    expect(await store.savePermission('order-1', 'token-1')).toBe('token-1');
+    expect(await store.savePermission('order-1', 'token-2')).toBe('token-1');
+  });
+
+  it('deduplicates webhook events', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    const key = 'tx-1:paid:2026-01-01T00:05:00.000Z';
+
+    expect(await store.hasWebhookEvent(key)).toBe(false);
+    await store.markWebhookEvent(key);
+    expect(await store.hasWebhookEvent(key)).toBe(true);
+  });
+});

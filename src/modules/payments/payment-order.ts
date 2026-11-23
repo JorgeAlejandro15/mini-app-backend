@@ -1,5 +1,15 @@
 import { GrantSpec, ProductId } from '../products/product.types';
 
+export interface CreatePaymentResponse {
+  orderId: string;
+  transactionUuid: string;
+  amount: string;
+  amountCents: number;
+  currency: 'USD';
+  expiresAt: string;
+  payUrl: string;
+}
+
 export type PaymentOrderStatus =
   'creating' | 'pending' | 'paid' | 'cancelled' | 'failed' | 'expired';
 
