@@ -54,6 +54,24 @@ describe('Health (e2e)', () => {
     );
   });
 
+  it('GET /api/products expone los precios del servidor', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/products')
+      .expect(200);
+    const body = res.body as {
+      products: Array<{ id: string; priceCents: number; price: string }>;
+    };
+
+    expect(res.headers['cache-control']).toBe('public, max-age=60');
+    expect(body.products).toHaveLength(6);
+    expect(
+      body.products.find((product) => product.id === 'calculator'),
+    ).toMatchObject({
+      priceCents: 19,
+      price: '0.19',
+    });
+  });
+
   it('GET / responde 404', async () => {
     await request(app.getHttpServer()).get('/').expect(404);
   });

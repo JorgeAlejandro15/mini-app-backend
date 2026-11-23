@@ -7,6 +7,7 @@ import { ClockModule } from './common/clock/clock.module';
 import { LoggingModule } from './common/logging/logging.module';
 import { ErrorsModule } from './common/errors/errors.module';
 import { HealthModule } from './modules/health/health.module';
+import { ProductsModule } from './modules/products/products.module';
 
 @Module({
   imports: [
@@ -45,6 +46,7 @@ import { HealthModule } from './modules/health/health.module';
       },
     }),
     HealthModule,
+    ProductsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
