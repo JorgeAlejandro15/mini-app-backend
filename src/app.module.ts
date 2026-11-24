@@ -12,6 +12,7 @@ import { RedisModule } from './infrastructure/redis/redis.module';
 import { QvaPayModule } from './infrastructure/qvapay/qvapay.module';
 import { StorageModule } from './infrastructure/storage/storage.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { CatalogsModule } from './modules/catalogs/catalogs.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
     QvaPayModule,
     StorageModule,
     PaymentsModule,
+    CatalogsModule,
     ThrottlerModule.forRootAsync({
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => {

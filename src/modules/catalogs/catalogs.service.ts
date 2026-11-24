@@ -5,7 +5,10 @@ import { AppConfigService } from '../../common/config/app-config.service';
 import { AppError } from '../../common/errors/app-error';
 import { AppLogger } from '../../common/logging/app-logger.service';
 import { OBJECT_STORAGE } from '../../infrastructure/storage/object-storage.port';
-import type { ObjectStorage } from '../../infrastructure/storage/object-storage.port';
+import type {
+  ObjectStorage,
+  StoredObject,
+} from '../../infrastructure/storage/object-storage.port';
 import { STORAGE_CAPACITY } from '../../infrastructure/storage/storage-capacity.port';
 import type { StorageCapacityPort } from '../../infrastructure/storage/storage-capacity.port';
 import {
@@ -19,6 +22,7 @@ import { PublishedCatalog } from './catalog.types';
 
 const DAY_MS = 86_400_000;
 const LOCK_TTL_MS = 30_000;
+const SLUG_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
 export interface PublishResult {
   statusCode: 200 | 201;
@@ -174,6 +178,66 @@ export class CatalogsService {
           'No pudimos publicar el catálogo en este momento. Inténtalo de nuevo.',
       });
     }
+  }
+
+  async getBySlug(slug: string): Promise<PublishedCatalog> {
+    if (!SLUG_PATTERN.test(slug)) {
+      throw new AppError('CATALOG_NOT_FOUND');
+    }
+
+    let stored: StoredObject | null;
+    try {
+      stored = await this.storage.get(`catalogs/${slug}.json`);
+    } catch {
+      this.logger.event(
+        'warn',
+        'catalog.get.unavailable',
+        { slug },
+        'CATALOGS',
+      );
+      throw new AppError('SERVICE_UNAVAILABLE', {
+        message:
+          'No pudimos leer el catálogo en este momento. Inténtalo de nuevo.',
+      });
+    }
+    if (!stored) {
+      this.logger.event('info', 'catalog.get.not_found', { slug }, 'CATALOGS');
+      throw new AppError('CATALOG_NOT_FOUND');
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stored.body.toString('utf8')) as unknown;
+    } catch {
+      this.logger.event('error', 'catalog.get.invalid', { slug }, 'CATALOGS');
+      throw new AppError('CATALOG_NOT_FOUND');
+    }
+    if (!this.isPublishedCatalog(parsed)) {
+      this.logger.event('error', 'catalog.get.invalid', { slug }, 'CATALOGS');
+      throw new AppError('CATALOG_NOT_FOUND');
+    }
+    if (Date.parse(parsed.expiresAt) <= this.clock.now().getTime()) {
+      this.logger.event('info', 'catalog.get.expired', { slug }, 'CATALOGS');
+      throw new AppError('CATALOG_EXPIRED');
+    }
+
+    this.logger.event('info', 'catalog.get.found', { slug }, 'CATALOGS');
+    return parsed;
+  }
+
+  private isPublishedCatalog(value: unknown): value is PublishedCatalog {
+    if (typeof value !== 'object' || value === null) return false;
+    const candidate = value as Record<string, unknown>;
+    return (
+      candidate.schemaVersion === 1 &&
+      typeof candidate.slug === 'string' &&
+      typeof candidate.publishedAt === 'string' &&
+      !Number.isNaN(Date.parse(candidate.publishedAt)) &&
+      typeof candidate.expiresAt === 'string' &&
+      !Number.isNaN(Date.parse(candidate.expiresAt)) &&
+      typeof candidate.catalog === 'object' &&
+      candidate.catalog !== null
+    );
   }
 
   private async readRecord(

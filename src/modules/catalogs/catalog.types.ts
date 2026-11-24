@@ -23,3 +23,16 @@ export interface PublishedCatalog {
   expiresAt: string;
   catalog: Catalog;
 }
+
+export interface PublishCatalogResult {
+  statusCode: 200 | 201;
+  slug: string;
+  publicUrl: string;
+  expiresAt: string;
+}
+
+export interface PublishCatalogResponse {
+  slug: string;
+  publicUrl: string;
+  expiresAt: string;
+}

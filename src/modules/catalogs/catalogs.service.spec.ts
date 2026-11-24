@@ -11,6 +11,7 @@ import {
 } from '../payments/payment.store';
 import { PermissionPayload } from '../payments/permission.types';
 import { validate } from './catalog.dto';
+import { PublishedCatalog } from './catalog.types';
 import { CatalogsService } from './catalogs.service';
 
 class FakeClock extends Clock {
@@ -62,63 +63,64 @@ function permissionWith(
   };
 }
 
-describe('CatalogsService.publish', () => {
-  const setup = async () => {
-    const clock = new FakeClock(new Date('2026-11-23T12:00:00.000Z'));
-    const published = new Map<string, PublishedCatalogRecord>();
-    const store = {
-      published,
-      getPublishedCatalog: jest.fn((jti: string) =>
-        Promise.resolve(published.get(jti) ?? null),
-      ),
-      acquireLock: jest.fn(() => Promise.resolve('lock-token')),
-      releaseLock: jest.fn(() => Promise.resolve(undefined)),
-      savePublishedCatalog: jest.fn(
-        (jti: string, record: PublishedCatalogRecord) => {
-          const existing = published.get(jti);
-          if (existing) {
-            return Promise.resolve({ record: existing, created: false });
-          }
-          published.set(jti, record);
-          return Promise.resolve({ record, created: true });
-        },
-      ),
-    };
-    const storage = {
-      put: jest.fn((_key: string, body: Buffer) => {
-        storage.lastBody = body;
-        return Promise.resolve();
-      }),
-      delete: jest.fn(() => Promise.resolve(undefined)),
-      lastBody: Buffer.alloc(0),
-    };
-    const capacityAssert = jest.fn().mockResolvedValue({ status: 'ok' });
-    const capacity = {
-      assertCanStore: capacityAssert,
-    } as unknown as StorageCapacityPort;
-    const logger = { event: jest.fn() } as unknown as AppLogger;
-    const service = new CatalogsService(
-      store as unknown as PaymentStore,
-      storage as unknown as ObjectStorage,
-      capacity,
-      config,
-      clock,
-      logger,
-    );
-    return {
-      service,
-      store,
-      storage,
-      capacity,
-      capacityAssert,
-      published,
-      clock,
-      logger,
-      dto: await validate(validCatalog),
-      permission: permissionWith(),
-    };
+const setup = async () => {
+  const clock = new FakeClock(new Date('2026-11-23T12:00:00.000Z'));
+  const published = new Map<string, PublishedCatalogRecord>();
+  const store = {
+    published,
+    getPublishedCatalog: jest.fn((jti: string) =>
+      Promise.resolve(published.get(jti) ?? null),
+    ),
+    acquireLock: jest.fn(() => Promise.resolve('lock-token')),
+    releaseLock: jest.fn(() => Promise.resolve(undefined)),
+    savePublishedCatalog: jest.fn(
+      (jti: string, record: PublishedCatalogRecord) => {
+        const existing = published.get(jti);
+        if (existing) {
+          return Promise.resolve({ record: existing, created: false });
+        }
+        published.set(jti, record);
+        return Promise.resolve({ record, created: true });
+      },
+    ),
   };
+  const storage = {
+    get: jest.fn(() => Promise.resolve(null)),
+    put: jest.fn((_key: string, body: Buffer) => {
+      storage.lastBody = body;
+      return Promise.resolve();
+    }),
+    delete: jest.fn(() => Promise.resolve(undefined)),
+    lastBody: Buffer.alloc(0),
+  };
+  const capacityAssert = jest.fn().mockResolvedValue({ status: 'ok' });
+  const capacity = {
+    assertCanStore: capacityAssert,
+  } as unknown as StorageCapacityPort;
+  const logger = { event: jest.fn() } as unknown as AppLogger;
+  const service = new CatalogsService(
+    store as unknown as PaymentStore,
+    storage as unknown as ObjectStorage,
+    capacity,
+    config,
+    clock,
+    logger,
+  );
+  return {
+    service,
+    store,
+    storage,
+    capacity,
+    capacityAssert,
+    published,
+    clock,
+    logger,
+    dto: await validate(validCatalog),
+    permission: permissionWith(),
+  };
+};
 
+describe('CatalogsService.publish', () => {
   it('publica y escribe el wrapper con caducidad desde la publicación', async () => {
     const { service, store, storage, dto, permission } = await setup();
 
@@ -292,5 +294,94 @@ describe('CatalogsService.publish', () => {
     });
     expect(storage.delete).toHaveBeenCalled();
     expect(store.releaseLock).toHaveBeenCalled();
+  });
+});
+
+describe('CatalogsService.getBySlug', () => {
+  const objectWith = (
+    overrides: Partial<PublishedCatalog>,
+  ): PublishedCatalog => ({
+    schemaVersion: 1,
+    slug: 'A'.repeat(22),
+    publishedAt: '2026-01-01T00:00:00.000Z',
+    expiresAt: '2027-01-01T00:00:00.000Z',
+    catalog: {
+      businessName: 'Panadería La Espiga',
+      currency: 'USD',
+      products: [{ name: 'Pan', price: '3.50' }],
+    },
+    ...overrides,
+  });
+
+  it('un slug con formato inválido lanza CATALOG_NOT_FOUND sin leer R2', async () => {
+    const { service, storage } = await setup();
+
+    await expect(service.getBySlug('../../etc/passwd')).rejects.toMatchObject({
+      code: 'CATALOG_NOT_FOUND',
+    });
+    expect(storage.get).not.toHaveBeenCalled();
+  });
+
+  it('un objeto inexistente lanza CATALOG_NOT_FOUND', async () => {
+    const { service } = await setup();
+
+    await expect(service.getBySlug('A'.repeat(22))).rejects.toMatchObject({
+      code: 'CATALOG_NOT_FOUND',
+    });
+  });
+
+  it('un objeto caducado lanza CATALOG_EXPIRED', async () => {
+    const { service, storage, clock } = await setup();
+    storage.get.mockResolvedValue({
+      body: Buffer.from(
+        JSON.stringify(objectWith({ expiresAt: '2026-01-01T00:00:00.000Z' })),
+      ),
+    });
+    clock.setNow('2026-01-02T00:00:00.000Z');
+
+    await expect(service.getBySlug('A'.repeat(22))).rejects.toMatchObject({
+      code: 'CATALOG_EXPIRED',
+    });
+  });
+
+  it('devuelve el wrapper congelado sin transformarlo', async () => {
+    const { service, storage } = await setup();
+    const published = objectWith({});
+    storage.get.mockResolvedValue({
+      body: Buffer.from(JSON.stringify(published)),
+      contentType: 'application/json; charset=utf-8',
+    });
+
+    await expect(service.getBySlug('A'.repeat(22))).resolves.toEqual(published);
+  });
+
+  it('un objeto corrupto no filtra detalles y se trata como no encontrado', async () => {
+    const { service, storage, logger } = await setup();
+    storage.get.mockResolvedValue({
+      body: Buffer.from('{no-json'),
+      contentType: 'application/json',
+    });
+
+    await expect(service.getBySlug('A'.repeat(22))).rejects.toMatchObject({
+      code: 'CATALOG_NOT_FOUND',
+    });
+    const calls = (logger.event as jest.Mock).mock.calls as Array<
+      [string, string, Record<string, unknown>]
+    >;
+    expect(
+      calls.some(
+        ([level, event]) =>
+          level === 'error' && event === 'catalog.get.invalid',
+      ),
+    ).toBe(true);
+  });
+
+  it('un fallo de R2 se traduce a SERVICE_UNAVAILABLE', async () => {
+    const { service, storage } = await setup();
+    storage.get.mockRejectedValue(new Error('S3 timeout'));
+
+    await expect(service.getBySlug('A'.repeat(22))).rejects.toMatchObject({
+      code: 'SERVICE_UNAVAILABLE',
+    });
   });
 });
