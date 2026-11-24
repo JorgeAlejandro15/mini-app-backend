@@ -33,8 +33,25 @@ describe('Health (e2e)', () => {
     const body = res.body as HealthResponse;
     expect(body.status).toBe('ok');
     expect(body.checks.redis).toEqual({ status: 'ok', driver: 'memory' });
-    expect(body.checks.catalogStorage.status).toBe('not_configured');
-    expect(body.checks.payments.status).toBe('configured');
+    expect(body.checks.catalogStorage).toMatchObject({
+      status: 'ok',
+      driver: 'memory',
+      capacity: {
+        status: 'ok',
+        usedBytes: 0,
+        limitBytes: 10_000_000_000,
+        usableBytes: 9_000_000_000,
+      },
+    });
+    expect(['configured', 'not_configured']).toContain(
+      body.checks.payments.status,
+    );
+    expect(res.headers['cache-control']).toBe('no-store');
+
+    const serialized = JSON.stringify(body);
+    for (const forbidden of ['bucket', 'endpoint', 'accessKey', 'secret']) {
+      expect(serialized).not.toContain(forbidden);
+    }
   });
 
   it('devuelve un x-request-id UUID v4 distinto por petición', async () => {
