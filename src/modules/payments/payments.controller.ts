@@ -15,6 +15,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -40,6 +41,9 @@ export class PaymentsController {
   @ApiCreatedResponse({ description: 'Factura creada' })
   @ApiNotFoundResponse({ description: 'Producto no disponible' })
   @ApiConflictResponse({ description: 'Idempotencia en curso o reutilizada' })
+  @ApiServiceUnavailableResponse({
+    description: 'Sin capacidad de almacenamiento o pagos no configurados',
+  })
   create(
     @Body() dto: CreatePaymentDto,
     @Headers('idempotency-key') idempotencyKey?: string,

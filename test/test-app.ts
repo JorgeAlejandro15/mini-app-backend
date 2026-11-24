@@ -12,6 +12,10 @@ import { LOG_WRITER, LogWriter } from '../src/common/logging/log-writer';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PaymentStore } from '../src/modules/payments/payment.store';
+import {
+  STORAGE_CAPACITY,
+  type StorageCapacityPort,
+} from '../src/infrastructure/storage/storage-capacity.port';
 import { FakeQvaPayClient } from './fakes/fake-qvapay-client';
 
 export interface TestApp {
@@ -19,6 +23,7 @@ export interface TestApp {
   kv: MemoryKeyValueStore;
   store: PaymentStore;
   qvapay: FakeQvaPayClient;
+  capacity: StorageCapacityPort;
   logs: { lines: string[] };
 }
 
@@ -47,5 +52,12 @@ export async function createTestApp(): Promise<TestApp> {
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
 
-  return { app, kv, store: app.get(PaymentStore), qvapay, logs };
+  return {
+    app,
+    kv,
+    store: app.get(PaymentStore),
+    qvapay,
+    capacity: app.get<StorageCapacityPort>(STORAGE_CAPACITY),
+    logs,
+  };
 }

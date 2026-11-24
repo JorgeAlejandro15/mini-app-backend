@@ -43,6 +43,9 @@ export interface EnvironmentVariables {
   R2_BUCKET?: string;
   R2_ENDPOINT?: string;
   CATALOG_STORAGE_DRIVER: 'auto' | 'memory' | 'r2';
+  R2_FREE_TIER_STORAGE_BYTES: number;
+  R2_STORAGE_SAFETY_MARGIN_BYTES: number;
+  R2_STORAGE_WARNING_PERCENT: number;
   PUBLIC_CATALOG_BASE_URL: string;
   CORS_ORIGINS: string[];
   TRUST_PROXY: boolean;
@@ -86,6 +89,9 @@ const DEFAULTS: Partial<EnvironmentVariables> = {
   PERMISSION_CATALOG_TTL_MINUTES: 10080,
   REDIS_KEY_PREFIX: 'qv',
   CATALOG_STORAGE_DRIVER: 'auto',
+  R2_FREE_TIER_STORAGE_BYTES: 10_000_000_000,
+  R2_STORAGE_SAFETY_MARGIN_BYTES: 1_000_000_000,
+  R2_STORAGE_WARNING_PERCENT: 85,
   PUBLIC_CATALOG_BASE_URL: 'http://localhost:5173/catalogo',
   CORS_ORIGINS: ['http://localhost:5173'],
   THROTTLE_TTL_SECONDS: 60,
@@ -239,6 +245,23 @@ class EnvSchema implements EnvironmentVariables {
   @IsIn(['auto', 'memory', 'r2'])
   CATALOG_STORAGE_DRIVER!: 'auto' | 'memory' | 'r2';
 
+  @Transform(numberWithDefault(10_000_000_000))
+  @IsInt()
+  @Min(1)
+  @Max(10_000_000_000)
+  R2_FREE_TIER_STORAGE_BYTES!: number;
+
+  @Transform(numberWithDefault(1_000_000_000))
+  @IsInt()
+  @Min(1_000_000_000)
+  R2_STORAGE_SAFETY_MARGIN_BYTES!: number;
+
+  @Transform(numberWithDefault(85))
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  R2_STORAGE_WARNING_PERCENT!: number;
+
   @Transform(
     ({ value }: { value: unknown }) =>
       value ?? 'http://localhost:5173/catalogo',
@@ -302,7 +325,7 @@ export function validateEnv(
     whitelist: false,
     forbidUnknownValues: true,
   });
-  const productionErrors: string[] = [];
+  const configErrors: string[] = [];
 
   if (env.NODE_ENV === 'production') {
     const required: Array<keyof EnvironmentVariables> = [
@@ -316,22 +339,28 @@ export function validateEnv(
     ];
     for (const key of required) {
       if (env[key] === undefined || env[key] === '')
-        productionErrors.push(`${key} is required`);
+        configErrors.push(`${key} is required`);
     }
     if (env.CATALOG_STORAGE_DRIVER === 'memory') {
-      productionErrors.push(
+      configErrors.push(
         'CATALOG_STORAGE_DRIVER cannot be memory in production',
       );
     }
   }
 
-  if (errors.length > 0 || productionErrors.length > 0) {
+  if (env.R2_STORAGE_SAFETY_MARGIN_BYTES >= env.R2_FREE_TIER_STORAGE_BYTES) {
+    configErrors.push(
+      'R2_STORAGE_SAFETY_MARGIN_BYTES: the margin must be lower than R2_FREE_TIER_STORAGE_BYTES',
+    );
+  }
+
+  if (errors.length > 0 || configErrors.length > 0) {
     const detail = [
       ...errors.map(
         (error) =>
           `${error.property}: ${Object.values(error.constraints ?? {}).join(', ')}`,
       ),
-      ...productionErrors,
+      ...configErrors,
     ].join('; ');
     throw new Error(`Invalid environment configuration: ${detail}`);
   }

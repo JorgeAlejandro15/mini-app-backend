@@ -27,3 +27,7 @@ export interface ProductDefinition {
   currency: 'USD';
   grants: GrantSpec[];
 }
+
+export function requiresCatalogStorage(product: ProductDefinition): boolean {
+  return product.grants.some((grant) => grant.type === 'catalog:publish');
+}

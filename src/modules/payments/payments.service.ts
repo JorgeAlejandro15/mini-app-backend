@@ -9,6 +9,12 @@ import { QVAPAY_CLIENT } from '../../infrastructure/qvapay/qvapay-client.port';
 import type { QvaPayClient } from '../../infrastructure/qvapay/qvapay-client.port';
 import type { QvaPayTransaction } from '../../infrastructure/qvapay/qvapay.types';
 import { QvaPayError } from '../../infrastructure/qvapay/qvapay.errors';
+import {
+  STORAGE_CAPACITY,
+  type StorageCapacityPort,
+} from '../../infrastructure/storage/storage-capacity.port';
+import { CATALOG_MAX_BYTES } from '../../common/constants/limits';
+import { requiresCatalogStorage } from '../products/product.types';
 import * as ProductsNS from '../products/products.service';
 import * as PermissionNS from './permission.service';
 import * as StoreNS from './payment.store';
@@ -46,6 +52,7 @@ export class PaymentsService {
     private readonly clock: ClockNS.Clock,
     private readonly logger: LoggerNS.AppLogger,
     private readonly permissions: PermissionNS.PermissionService,
+    @Inject(STORAGE_CAPACITY) private readonly capacity: StorageCapacityPort,
   ) {}
 
   async create(
@@ -71,6 +78,10 @@ export class PaymentsService {
           }
           return cached.response;
         }
+      }
+
+      if (requiresCatalogStorage(product)) {
+        await this.capacity.assertCanStore(CATALOG_MAX_BYTES);
       }
 
       const now = this.clock.now();

@@ -107,6 +107,16 @@ export const ERROR_CATALOG = {
     message:
       'El servicio no está disponible temporalmente. Inténtalo de nuevo en unos minutos.',
   },
+  STORAGE_CAPACITY_EXCEEDED: {
+    statusCode: 503,
+    message:
+      'No hay espacio disponible para publicar catálogos en este momento. No se ha realizado ningún cobro ni se ha consumido ningún permiso. Inténtalo más tarde.',
+  },
+  STORAGE_CAPACITY_UNAVAILABLE: {
+    statusCode: 503,
+    message:
+      'No pudimos verificar el espacio de almacenamiento. No se ha realizado ningún cobro ni se ha consumido ningún permiso. Inténtalo de nuevo en unos minutos.',
+  },
   INTERNAL_ERROR: {
     statusCode: 500,
     message:

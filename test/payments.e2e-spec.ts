@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import request from 'supertest';
+import { AppError } from '../src/common/errors/app-error';
 import { createTestApp, TestApp } from './test-app';
 
 interface CreateBody {
@@ -15,6 +16,8 @@ interface CreateBody {
 interface ApiBody {
   code?: string;
   status?: string;
+  message?: string;
+  statusCode?: number;
   permission?: string;
   duplicate?: boolean;
   ignored?: boolean;
@@ -23,12 +26,15 @@ interface ApiBody {
 
 describe('Payments (e2e)', () => {
   let testApp: TestApp;
+  let capacity: TestApp['capacity'];
 
   beforeEach(async () => {
     testApp = await createTestApp();
+    capacity = testApp.capacity;
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
     await testApp.app.close();
   });
 
@@ -197,5 +203,27 @@ describe('Payments (e2e)', () => {
     expect(text).not.toContain('app-secret');
     expect(text).not.toContain('redis://');
     expect(text).not.toContain('stack');
+  });
+
+  it('no crea factura de catálogo si la capacidad está bloqueada', async () => {
+    const spy = jest
+      .spyOn(capacity, 'assertCanStore')
+      .mockRejectedValueOnce(
+        new AppError('STORAGE_CAPACITY_EXCEEDED', { retryAfterSeconds: 3600 }),
+      );
+
+    const response = await request(testApp.app.getHttpServer())
+      .post('/api/payments/create')
+      .send({ productId: 'catalog-30d' })
+      .expect(503);
+
+    expect(response.body).toMatchObject({
+      code: 'STORAGE_CAPACITY_EXCEEDED',
+      statusCode: 503,
+    });
+    expect((response.body as ApiBody).message).toMatch(/ningún cobro/);
+    expect(response.headers['retry-after']).toBe('3600');
+    expect(testApp.qvapay.calls).toHaveLength(0);
+    spy.mockRestore();
   });
 });

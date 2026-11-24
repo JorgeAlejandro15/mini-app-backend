@@ -42,4 +42,45 @@ describe('validateEnv', () => {
       }),
     ).toThrow(/LOG_LEVEL/);
   });
+
+  it('aplica el presupuesto free-tier de R2 por defecto', () => {
+    const env = validateEnv({
+      NODE_ENV: 'test',
+      PERMISSION_SECRET: 'x'.repeat(32),
+    });
+    expect(env.R2_FREE_TIER_STORAGE_BYTES).toBe(10_000_000_000);
+    expect(env.R2_STORAGE_SAFETY_MARGIN_BYTES).toBe(1_000_000_000);
+    expect(env.R2_STORAGE_WARNING_PERCENT).toBe(85);
+  });
+
+  it('rechaza un margen inferior al mínimo de seguridad', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        R2_STORAGE_SAFETY_MARGIN_BYTES: '999999999',
+      }),
+    ).toThrow(/R2_STORAGE_SAFETY_MARGIN_BYTES/);
+  });
+
+  it('rechaza un margen que no deja capacidad usable', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        R2_FREE_TIER_STORAGE_BYTES: '2000000000',
+        R2_STORAGE_SAFETY_MARGIN_BYTES: '2000000000',
+      }),
+    ).toThrow(/R2_STORAGE_SAFETY_MARGIN_BYTES/);
+  });
+
+  it('rechaza un presupuesto superior al free tier', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        R2_FREE_TIER_STORAGE_BYTES: '10000000001',
+      }),
+    ).toThrow(/R2_FREE_TIER_STORAGE_BYTES/);
+  });
 });

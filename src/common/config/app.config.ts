@@ -38,6 +38,11 @@ export interface AppConfig {
     secretAccessKey?: string;
     bucket?: string;
     endpoint?: string;
+    quota: {
+      storageBytes: number;
+      marginBytes: number;
+      warningPercent: number;
+    };
     publicCatalogBaseUrl: string;
   };
   http: {
@@ -130,6 +135,11 @@ export function loadConfiguration(
         (accountId
           ? `https://${accountId}.r2.cloudflarestorage.com`
           : undefined),
+      quota: {
+        storageBytes: number('R2_FREE_TIER_STORAGE_BYTES', 10_000_000_000),
+        marginBytes: number('R2_STORAGE_SAFETY_MARGIN_BYTES', 1_000_000_000),
+        warningPercent: number('R2_STORAGE_WARNING_PERCENT', 85),
+      },
       publicCatalogBaseUrl:
         get<string>('PUBLIC_CATALOG_BASE_URL') ??
         'http://localhost:5173/catalogo',

@@ -1,7 +1,9 @@
 import { JwtService } from '@nestjs/jwt';
 import { AppConfigService } from '../../common/config/app-config.service';
 import { loadConfiguration } from '../../common/config/app.config';
+import { AppError } from '../../common/errors/app-error';
 import { AppLogger } from '../../common/logging/app-logger.service';
+import { StorageCapacityPort } from '../../infrastructure/storage/storage-capacity.port';
 import { MemoryKeyValueStore } from '../../infrastructure/redis/memory-key-value-store';
 import { QvaPayError } from '../../infrastructure/qvapay/qvapay.errors';
 import { FakeQvaPayClient } from '../../../test/fakes/fake-qvapay-client';
@@ -56,6 +58,8 @@ describe('PaymentsService', () => {
       new JwtService({ secret, signOptions: { algorithm: 'HS256' } }),
       clock,
     );
+    const capacityAssert = jest.fn();
+    const capacity: StorageCapacityPort = { assertCanStore: capacityAssert };
     const service = new PaymentsService(
       store,
       products,
@@ -64,8 +68,18 @@ describe('PaymentsService', () => {
       clock,
       logger,
       permissions,
+      capacity,
     );
-    return { store, qvapay, products, service, clock };
+    return {
+      store,
+      qvapay,
+      products,
+      service,
+      clock,
+      capacity,
+      capacityAssert,
+      releaseLock: jest.spyOn(store, 'releaseLock'),
+    };
   };
 
   const createOrder = async (service: PaymentsService) =>
@@ -125,6 +139,84 @@ describe('PaymentsService', () => {
       };
       const result = await createOrder(service);
       expect((await store.getOrder(result.orderId))?.status).toBe('paid');
+    });
+
+    it('no guarda orden ni llama a QvaPay si no hay capacidad para catálogo', async () => {
+      const { store, qvapay, service, capacityAssert } = setup();
+      capacityAssert.mockRejectedValueOnce(
+        new AppError('STORAGE_CAPACITY_EXCEEDED'),
+      );
+      const saveOrder = jest.spyOn(store, 'saveOrder');
+
+      await expect(
+        service.create({ productId: 'catalog-30d' }),
+      ).rejects.toMatchObject({ code: 'STORAGE_CAPACITY_EXCEEDED' });
+
+      expect(capacityAssert).toHaveBeenCalledWith(5 * 1024 * 1024);
+      expect(saveOrder).not.toHaveBeenCalled();
+      expect(qvapay.calls).toHaveLength(0);
+    });
+
+    it('falla cerrado si la capacidad no se puede verificar', async () => {
+      const { qvapay, service, capacityAssert } = setup();
+      capacityAssert.mockRejectedValueOnce(
+        new AppError('STORAGE_CAPACITY_UNAVAILABLE'),
+      );
+
+      await expect(
+        service.create({ productId: 'entrepreneur-pack' }),
+      ).rejects.toMatchObject({ code: 'STORAGE_CAPACITY_UNAVAILABLE' });
+
+      expect(qvapay.calls).toHaveLength(0);
+    });
+
+    it('no comprueba capacidad para calculadora ni cotizaciones', async () => {
+      const { service, capacityAssert } = setup();
+      capacityAssert.mockRejectedValueOnce(
+        new AppError('STORAGE_CAPACITY_EXCEEDED'),
+      );
+
+      await expect(
+        service.create({ productId: 'calculator' }),
+      ).resolves.toMatchObject({ amountCents: 19 });
+      expect(capacityAssert).not.toHaveBeenCalled();
+    });
+
+    it('un reintento idempotente devuelve la factura existente aunque la capacidad esté llena', async () => {
+      const { service, capacityAssert } = setup();
+      const first = await service.create(
+        { productId: 'catalog-30d' },
+        'idem-1',
+      );
+      capacityAssert.mockRejectedValueOnce(
+        new AppError('STORAGE_CAPACITY_EXCEEDED'),
+      );
+
+      const second = await service.create(
+        { productId: 'catalog-30d' },
+        'idem-1',
+      );
+      expect(second.orderId).toBe(first.orderId);
+      expect(capacityAssert).toHaveBeenCalledTimes(1);
+    });
+
+    it('libera el lock de idempotencia si la capacidad bloquea', async () => {
+      const { service, capacityAssert, releaseLock } = setup();
+      capacityAssert.mockRejectedValueOnce(
+        new AppError('STORAGE_CAPACITY_EXCEEDED'),
+      );
+
+      await expect(
+        service.create({ productId: 'catalog-30d' }, 'idem-lock'),
+      ).rejects.toMatchObject({ code: 'STORAGE_CAPACITY_EXCEEDED' });
+
+      expect(releaseLock).toHaveBeenCalledWith(
+        'payment:idem-lock:idem-lock',
+        expect.any(String),
+      );
+      await expect(
+        service.create({ productId: 'catalog-30d' }, 'idem-lock'),
+      ).resolves.toMatchObject({ amountCents: 99 });
     });
   });
 
