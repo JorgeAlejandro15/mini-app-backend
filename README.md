@@ -1,98 +1,236 @@
 <p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
+  <strong>QvaTools Backend</strong><br />
+  Pagos verificados, permisos firmados y catálogos públicos para una miniApp de QvaPay
 </p>
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
-
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
+<p align="center">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white" />
+  <img alt="NestJS" src="https://img.shields.io/badge/NestJS-11-E0234E?logo=nestjs&logoColor=white" />
+  <img alt="Fastify" src="https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white" />
+  <img alt="Redis" src="https://img.shields.io/badge/Redis-5-DC382D?logo=redis&logoColor=white" />
+  <img alt="Cloudflare R2" src="https://img.shields.io/badge/Cloudflare-R2-F38020?logo=cloudflare&logoColor=white" />
+  <img alt="Jest" src="https://img.shields.io/badge/Jest-30-C21325?logo=jest&logoColor=white" />
+  <img alt="pnpm" src="https://img.shields.io/badge/pnpm-10-F69220?logo=pnpm&logoColor=white" />
 </p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
 
-## Description
+## Por qué este proyecto
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+QvaTools es una miniApp de QvaPay con tres herramientas: calculadora de precios, catálogos QR y cotizaciones PDF. Este repositorio es el backend que hace posible cobrar por ellas sin base de datos, sin guardar datos personales y dentro del free tier de Cloudflare R2.
 
-## Project setup
+El reto no es el CRUD: es **cobrar y desbloquear funcionalidades de forma segura**. El servidor define los precios, verifica cada pago contra QvaPay, emite permisos JWT con caducidad y publica catálogos estáticos en un bucket privado. Todo el estado transitorio vive en Redis con TTL, operaciones atómicas e idempotencia.
 
-```bash
-$ pnpm install
+## Lo que demuestra
+
+- **Pagos verificados en servidor.** El navegador solo envía un `productId`; nunca un importe. La factura se crea con el precio autorizado del backend y se confirma consultando la transacción real o un webhook firmado.
+- **Permisos firmados con grants.** JWT HS256 con `iss`/`aud`, `jti`/`sub` = `orderId` y expiración individual por funcionalidad. Un JWT vigente puede contener un grant ya vencido y se rechaza igualmente.
+- **Consistencia sin ORM.** Redis con `SET NX`, locks cortos y escrituras monotónicas: una orden pagada nunca retrocede, dos webhooks no emiten tokens distintos y un reintento devuelve el mismo resultado.
+- **Idempotencia de extremo a extremo.** Crear factura admite `Idempotency-Key`; verificar y publicar son idempotentes; publicar dos veces el mismo catálogo devuelve el mismo enlace y uno distinto devuelve `409`.
+- **Free tier como restricción de diseño.** Gate conservador de 9 GB usables sobre R2 Standard, medición con `ListObjectsV2`, fail closed si no se puede medir y visibilidad en health.
+- **Seguridad por defecto.** Catálogo de errores estable, `requestId` en cada respuesta, `Cache-Control` correcto, CORS explícito, throttling por endpoint y logs JSON sin secretos ni PII.
+- **Puertos y adaptadores.** Redis, R2 y QvaPay tienen implementaciones reales y dobles en memoria/fake para desarrollo y tests. Los dobles nunca se registran en producción.
+- **Calidad verificada.** TDD en cada módulo, 134 pruebas unitarias y 27 e2e; ESLint tipado, TypeScript estricto en nulos y build de producción.
+
+## Stack
+
+| Pieza | Elección | Motivo |
+| --- | --- | --- |
+| Runtime | Node.js >= 20.19, TypeScript CommonJS | Compatibilidad y despliegue sencillo |
+| Framework | NestJS 11 + Fastify 5 | Módulos, inyección y HTTP de alto rendimiento |
+| Persistencia | Redis + adaptador en memoria | Estado transitorio con TTL, sin base de datos |
+| Almacenamiento | Cloudflare R2 Standard | Catálogos privados dentro del free tier |
+| Pagos | QvaPay API v2 | Facturas y verificación de transacciones |
+| Auth | JWT HS256 + HMAC-SHA256 | Permisos de pago y webhooks verificables |
+| Tests | Jest + Supertest | Unitarios y e2e con fakes de infraestructura |
+
+## Arquitectura
+
+```text
+Frontend (React, fuera de este repo)
+        |
+        |  productId, orderId, permisos
+        v
+NestJS 11 + Fastify 5  --->  QvaPay API v2
+        |                        create_invoice
+        |                        transactions/:uuid
+        |
+        +---> Redis (TTL, locks, idempotencia)
+        +---> Cloudflare R2 (catálogos privados)
+        +---> stdout (logs JSON con requestId)
 ```
 
-## Compile and run the project
+El código se organiza por feature y por puertos/adaptadores:
 
-```bash
-# development
-$ pnpm run start
-
-# watch mode
-$ pnpm run start:dev
-
-# production mode
-$ pnpm run start:prod
+```text
+src/
+  common/
+    config/        # validación tipada del entorno
+    errors/        # AppError, catálogo, filtro global
+    logging/       # requestId, contexto, logs JSON
+    clock/         # reloj inyectable para tests
+    http/          # throttling por endpoint
+    utils/         # dinero y slugs
+  infrastructure/
+    redis/         # KeyValueStore: Redis o memoria
+    storage/       # ObjectStorage y capacidad: R2 o memoria
+    qvapay/        # cliente HTTP real + contrato del fake
+  modules/
+    health/        # estado de Redis, R2 y capacidad
+    products/      # precios autorizados del servidor
+    payments/      # create, verify, webhook, permisos
+    catalogs/      # publicar, leer, caducar
+test/              # e2e, fakes y utilidades de testing
 ```
 
-## Run tests
+## Flujo de pago
+
+1. El frontend pide una factura con `POST /api/payments/create` enviando solo `{ "productId": "catalog-30d" }`.
+2. El backend resuelve el precio, guarda la orden en Redis **antes** de llamar a QvaPay y crea la factura.
+3. El usuario paga con `QvaPay.payments.payInvoice()` en el frontend.
+4. El backend confirma el pago por `POST /api/payments/verify` o por el webhook firmado de QvaPay.
+5. Si el pago es válido, emite un permiso JWT; el frontend lo guarda en `sessionStorage`.
+6. Con `Authorization: Bearer <permiso>`, el frontend publica el catálogo en `POST /api/catalogs/publish`.
+
+El backend **nunca acepta importes del cliente ni simula pagos**. El Modo prueba es una función del panel de QvaPay, no del backend. No existe un endpoint para acuñar permisos.
+
+## API
+
+| Método | Ruta | Acceso | Cache-Control |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | público | `no-store` |
+| `GET` | `/api/products` | público | `public, max-age=60` |
+| `POST` | `/api/payments/create` | público, `Idempotency-Key` opcional | `no-store` |
+| `POST` | `/api/payments/verify` | público | `no-store` |
+| `POST` | `/api/payments/webhook` | firma HMAC de QvaPay | `no-store` |
+| `POST` | `/api/catalogs/publish` | Bearer con grant `catalog:publish` | `no-store` |
+| `GET` | `/api/catalogs/:slug` | público | `public, max-age=60` |
+| `GET` | `/api/docs` | público si `SWAGGER_ENABLED=true` | — |
+
+`GET /api/catalogs/:slug` devuelve `410 CATALOG_EXPIRED` si el catálogo existe pero caducó, y `404 CATALOG_NOT_FOUND` si no existe. Los errores de esa ruta llevan `Cache-Control: no-store`.
+
+### Ejemplo de creación
 
 ```bash
-# unit tests
-$ pnpm run test
-
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+curl -X POST http://localhost:3000/api/payments/create \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 7a0c2f8e-1c4b-4b57-9d2a-6e9f3d1c8b21" \
+  -d '{"productId":"catalog-30d"}'
 ```
 
-## Deployment
+```json
+{
+  "orderId": "4f6c1d2e-8a3b-4c5d-9e0f-1a2b3c4d5e6f",
+  "transactionUuid": "8c7b6a5d-4e3f-2a1b-9c8d-7e6f5a4b3c2d",
+  "amount": "0.99",
+  "amountCents": 99,
+  "currency": "USD",
+  "expiresAt": "2026-01-01T00:15:00.000Z",
+  "payUrl": "https://pay.qvapay.com/..."
+}
+```
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+## Contrato de errores
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Todas las respuestas de error comparten la misma forma, incluso las de Fastify (body demasiado grande, JSON inválido o ruta inexistente):
+
+```json
+{
+  "statusCode": 409,
+  "code": "PAYMENT_AMOUNT_MISMATCH",
+  "message": "No pudimos validar el importe del pago. No se ha emitido ningún permiso.",
+  "details": [],
+  "requestId": "2f1c9a7e-5b4d-4e3a-8c6f-0d9b8a7c6e5f"
+}
+```
+
+- `x-request-id` viaja en cada respuesta y permite correlacionar logs.
+- `Retry-After` aparece cuando la operación se puede reintentar.
+- Los 5xx nunca incluyen `stack`, `cause`, URLs de Redis/R2, cuerpos de QvaPay ni `transaction_uuid`.
+- Los `503 STORAGE_CAPACITY_EXCEEDED` y `STORAGE_CAPACITY_UNAVAILABLE` solo exponen `code`, `message`, `requestId` y, si aplica, `Retry-After`.
+
+## Puesta en marcha
+
+Requisitos: Node.js >= 20.19, pnpm, y Redis + R2 solo en producción. En desarrollo/test se usan adaptadores en memoria si faltan.
 
 ```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
+pnpm install
+cp .env.example .env
+pnpm start:dev      # http://localhost:3000/api
+pnpm build          # typecheck + compilación a dist/
+pnpm lint           # ESLint tipado con --fix
+pnpm test           # pruebas unitarias
+pnpm test:e2e       # pruebas end-to-end
+pnpm start:prod     # requiere build previo
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Un solo caso:
 
-## Resources
+```bash
+pnpm test -- payment.store
+pnpm test:e2e -- payments.e2e-spec
+```
 
-Check out a few resources that may come in handy when working with NestJS:
+### Variables de entorno
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+La lista completa, con valores de ejemplo y comentarios, está en [`.env.example`](.env.example).
 
-## Support
+| Grupo | Variables | Nota |
+| --- | --- | --- |
+| Siempre | `PERMISSION_SECRET` | Mínimo 32 caracteres; firma los permisos |
+| Servidor | `NODE_ENV`, `PORT`, `LOG_LEVEL` | `production` activa validaciones estrictas |
+| QvaPay | `QVAPAY_APP_ID`, `QVAPAY_APP_SECRET`, `QVAPAY_WEBHOOK_URL` | Las dos primeras son obligatorias en producción |
+| Redis | `REDIS_URL`, `REDIS_KEY_PREFIX` | `REDIS_URL` obligatoria en producción |
+| R2 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT` | Las cuatro primeras son obligatorias en producción; `R2_ENDPOINT` se deriva de la cuenta |
+| R2 free tier | `R2_FREE_TIER_STORAGE_BYTES`, `R2_STORAGE_SAFETY_MARGIN_BYTES`, `R2_STORAGE_WARNING_PERCENT` | Límites del gate de capacidad |
+| Catálogos | `CATALOG_STORAGE_DRIVER`, `PUBLIC_CATALOG_BASE_URL` | `memory` prohibido en producción |
+| HTTP | `CORS_ORIGINS`, `TRUST_PROXY`, `THROTTLE_*`, `SWAGGER_ENABLED` | Orígenes explícitos, nunca `*` |
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+> **Nunca envíes al frontend** `QVAPAY_APP_SECRET`, `R2_SECRET_ACCESS_KEY` ni `PERMISSION_SECRET`. El frontend solo recibe el permiso JWT firmado y los datos públicos del catálogo.
 
-## Stay in touch
+En producción el arranque falla si falta QvaPay, Redis o R2, o si `CATALOG_STORAGE_DRIVER=memory`.
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+## Webhook de QvaPay
 
-## License
+- La URL debe ser pública y estar registrada en QvaPay (`QVAPAY_WEBHOOK_URL`).
+- Firma esperada: `x-qvapay-signature: sha256=<hex>`, HMAC-SHA256 del **cuerpo crudo** con `QVAPAY_APP_SECRET`.
+- Se compara con `crypto.timingSafeEqual` y se valida `x-qvapay-timestamp` con una ventana corta (`QVAPAY_WEBHOOK_TOLERANCE_SECONDS`).
+- La firma se verifica **antes** de validar el DTO y se responde `2xx` solo tras persistir el evento.
+- QvaPay reintenta a los 5 y 30 segundos; la idempotencia por `transaction_uuid` evita duplicados.
+- Un webhook puede llegar antes de que el backend guarde `transaction_uuid`: la orden existe en estado `creating` y se resuelve por `remote_id`.
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+## Cloudflare R2: solo free tier Standard
+
+El bucket es privado y el backend solo usa **R2 Standard dentro del free tier**: 10 GB-mes, 1.000.000 operaciones Class A/mes, 10.000.000 Class B/mes y egress gratis. No se habilita Infrequent Access ni ninguna función de pago. El free tier es por cuenta: no compartas la cuenta R2 con otros buckets o entornos, o el gate de 9 GB no cubrirá ese uso extra.
+
+- `usable = R2_FREE_TIER_STORAGE_BYTES - R2_STORAGE_SAFETY_MARGIN_BYTES` → por defecto `10.000.000.000 - 1.000.000.000 = 9.000.000.000` bytes.
+- `R2_FREE_TIER_STORAGE_BYTES` tiene máximo 10.000.000.000 y `R2_STORAGE_SAFETY_MARGIN_BYTES` mínimo 1.000.000.000 en el validador.
+- El token de R2 necesita `ListObjectsV2`/`ListBucket` además de lectura/escritura. Sin ese permiso la capacidad queda `unknown` y las ventas de catálogo se bloquean.
+- El free tier se factura por GB-mes redondeando hacia arriba; el margen de 1 GB absorbe redondeo, metadatos y publicaciones concurrentes.
+- Lifecycle opcional a 91 días para catálogos huérfanos. El enlace público apunta al frontend y este consume esta API; el backend devuelve la URL al publicar.
+- `GET /api/health` expone `checks.catalogStorage.capacity` con `status` (`ok | warning | blocked | unknown`), `usedBytes`, `usableBytes` y `remainingBytes`.
+- `blocked` significa que no cabe un catálogo de tamaño máximo; uno más pequeño todavía puede pasar la comprobación real.
+- `POST /api/payments/create` de catálogos y `POST /api/catalogs/publish` responden `503 STORAGE_CAPACITY_EXCEEDED` o `STORAGE_CAPACITY_UNAVAILABLE` **sin cobrar ni consumir permisos**. Es comportamiento esperado, no un fallo genérico.
+
+## Observabilidad y seguridad
+
+- Logs JSON por línea con `requestId`, nivel, evento y duración. `LOG_LEVEL` controla el detalle.
+- Nunca se registran cuerpos, `Authorization`, `x-qvapay-signature`, JWT, `contactWhatsapp`, `PaidBy`, `transaction_uuid`, IPs ni data URIs.
+- CORS solo con orígenes configurados; cabeceras permitidas `Content-Type`, `Authorization`, `Idempotency-Key`; expuestas `x-request-id` y `Retry-After`.
+- Body limit explícito de 5 MiB y `rawBody: true` para verificar la firma del webhook.
+- Throttling global y por endpoint (`create`, `verify`, `publish`); health y webhook quedan exentos.
+- El permiso de catálogo se consume una sola vez: el mismo `jti` + mismo catálogo devuelve el mismo enlace; otro catálogo devuelve `409 PERMISSION_ALREADY_USED`.
+- Los adaptadores en memoria y el fake de QvaPay solo existen en desarrollo/test; nunca se registran en producción.
+
+## Decisiones de diseño
+
+- **Sin ORM ni base de datos relacional.** Redis cubre el estado transitorio con TTL, locks e idempotencia; no hay PII ni historial que custodiar.
+- **Snapshot de la orden.** Un cambio de precio o la retirada de un producto entre `create` y `verify` no invalida un pago ya iniciado.
+- **El pago tardío gana.** Una confirmación `paid` sobre `cancelled`, `failed` o `expired` emite permiso; nunca se cobra sin derecho.
+- **Fail closed en capacidad.** Si `ListObjectsV2` falla, no se crean facturas de catálogo ni se publica. Un fallo de medición nunca se interpreta como espacio disponible.
+- **Errores como contrato.** Códigos estables y mensajes públicos en español; el detalle interno se queda en logs saneados.
+- **Puertos pequeños.** Redis, R2 y QvaPay se pueden sustituir en tests sin tocar la lógica de negocio.
+
+## Estado del proyecto
+
+Fases backend 1, 3 y 5 implementadas: configuración, errores/logging, health, productos, pagos con QvaPay, permisos, catálogos y operación del free tier de R2. El frontend React vive en otro repositorio y es dueño de la calculadora, los PDF/QR, los datos locales y `sessionStorage`.
+
+Documentación interactiva de la API: `GET /api/docs` con `SWAGGER_ENABLED=true`.
