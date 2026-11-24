@@ -172,7 +172,9 @@ describe('Catalogs (e2e)', () => {
         .set('authorization', `Bearer ${token}`)
         .send(body);
 
-    const first = (await publish(validCatalog).expect(201)).body as PublishBody;
+    const firstResponse = await publish(validCatalog).expect(201);
+    expectRequestId(firstResponse);
+    const first = firstResponse.body as PublishBody;
     const retryResponse = await publish(validCatalog).expect(200);
     expectRequestId(retryResponse);
     const retry = retryResponse.body as PublishBody;
@@ -268,9 +270,10 @@ describe('Catalogs (e2e)', () => {
     expect(missing.headers['cache-control']).toBe('no-store');
     expect((missing.body as ErrorBody).code).toBe('CATALOG_NOT_FOUND');
 
-    await request(testApp.app.getHttpServer())
+    const invalidPath = await request(testApp.app.getHttpServer())
       .get('/api/catalogs/../../etc/passwd')
       .expect(404);
+    expectRequestId(invalidPath);
   });
 
   it('catálogo caducado → 410', async () => {
@@ -319,6 +322,9 @@ describe('Catalogs (e2e)', () => {
     // Fastify rejects from the declared Content-Length before reading the
     // body. Sending only a small payload with an oversized Content-Length
     // exercises the same 413 path without resetting the upload socket.
+    expect(
+      testApp.app.getHttpAdapter().getInstance().initialConfig.bodyLimit,
+    ).toBe(5 * 1024 * 1024);
     const tooLarge = await request(testApp.app.getHttpServer())
       .post('/api/catalogs/publish')
       .set('authorization', `Bearer ${token}`)
