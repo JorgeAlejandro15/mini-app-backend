@@ -13,6 +13,10 @@ import {
   STORAGE_CAPACITY,
   type StorageCapacityPort,
 } from '../../infrastructure/storage/storage-capacity.port';
+import {
+  REDIS_CAPACITY,
+  type RedisCapacityPort,
+} from '../../infrastructure/redis/redis-capacity.port';
 import { CATALOG_MAX_BYTES } from '../../common/constants/limits';
 import { requiresCatalogStorage } from '../products/product.types';
 import * as ProductsNS from '../products/products.service';
@@ -71,6 +75,8 @@ export class PaymentsService {
     private readonly logger: LoggerNS.AppLogger,
     private readonly permissions: PermissionNS.PermissionService,
     @Inject(STORAGE_CAPACITY) private readonly capacity: StorageCapacityPort,
+    @Inject(REDIS_CAPACITY)
+    private readonly redisCapacity: RedisCapacityPort,
   ) {}
 
   async create(
@@ -82,14 +88,23 @@ export class PaymentsService {
 
     try {
       if (idempotencyKey) {
-        lockToken = await this.store.acquireLock(
-          `payment:idem-lock:${idempotencyKey}`,
-          30_000,
-        );
+        try {
+          lockToken = await this.store.acquireLock(
+            `payment:idem-lock:${idempotencyKey}`,
+            30_000,
+          );
+        } catch {
+          throw this.redisUnavailable();
+        }
         if (!lockToken) {
           throw new AppError('REQUEST_IN_PROGRESS', { retryAfterSeconds: 2 });
         }
-        const cached = await this.store.getIdempotency(idempotencyKey);
+        let cached: StoreNS.IdempotencyRecord | null = null;
+        try {
+          cached = await this.store.getIdempotency(idempotencyKey);
+        } catch {
+          throw this.redisUnavailable();
+        }
         if (cached) {
           if (cached.productId !== dto.productId) {
             throw new AppError('IDEMPOTENCY_KEY_REUSED');
@@ -97,6 +112,10 @@ export class PaymentsService {
           return cached.response;
         }
       }
+
+      await this.redisCapacity.assertCanRun(
+        this.config.value.redis.quota.orderCommandReserve,
+      );
 
       if (requiresCatalogStorage(product)) {
         await this.capacity.assertCanStore(CATALOG_MAX_BYTES);
@@ -197,10 +216,16 @@ export class PaymentsService {
       throw error;
     } finally {
       if (lockToken) {
-        await this.store.releaseLock(
-          `payment:idem-lock:${idempotencyKey}`,
-          lockToken,
-        );
+        try {
+          await this.store.releaseLock(
+            `payment:idem-lock:${idempotencyKey}`,
+            lockToken,
+          );
+        } catch {
+          this.logger.event('warn', 'payment.idempotency.lock_release_failure', {
+            errorCode: 'SERVICE_UNAVAILABLE',
+          });
+        }
       }
     }
   }
@@ -447,6 +472,12 @@ export class PaymentsService {
     await this.store.updateOrder(orderId, (order) =>
       order.status === 'paid' ? order : { ...order, status: 'failed' },
     );
+  }
+
+  private redisUnavailable(): AppError {
+    return new AppError('REDIS_CAPACITY_UNAVAILABLE', {
+      retryAfterSeconds: 300,
+    });
   }
 
   private mapQvaPayError(error: unknown): AppError {

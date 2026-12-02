@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors/app-error';
 import { AppLogger } from '../../common/logging/app-logger.service';
 import { StorageCapacityPort } from '../../infrastructure/storage/storage-capacity.port';
 import { MemoryKeyValueStore } from '../../infrastructure/redis/memory-key-value-store';
+import type { RedisCapacityPort } from '../../infrastructure/redis/redis-capacity.port';
 import { QvaPayError } from '../../infrastructure/qvapay/qvapay.errors';
 import { FakeQvaPayClient } from '../../../test/fakes/fake-qvapay-client';
 import { ProductsService } from '../products/products.service';
@@ -60,6 +61,12 @@ describe('PaymentsService', () => {
     );
     const capacityAssert = jest.fn();
     const capacity: StorageCapacityPort = { assertCanStore: capacityAssert };
+    const redisAssert = jest.fn().mockResolvedValue({ status: 'ok' });
+    const redisCapacity = {
+      enabled: true,
+      inspect: jest.fn(),
+      assertCanRun: redisAssert,
+    } as unknown as RedisCapacityPort;
     const service = new PaymentsService(
       store,
       products,
@@ -69,6 +76,7 @@ describe('PaymentsService', () => {
       logger,
       permissions,
       capacity,
+      redisCapacity,
     );
     return {
       store,
@@ -78,6 +86,7 @@ describe('PaymentsService', () => {
       clock,
       capacity,
       capacityAssert,
+      redisAssert,
       releaseLock: jest.spyOn(store, 'releaseLock'),
     };
   };
@@ -230,6 +239,95 @@ describe('PaymentsService', () => {
       await expect(
         service.create({ productId: 'catalog-30d' }, 'idem-lock'),
       ).resolves.toMatchObject({ amountCents: 99 });
+    });
+
+    it('no crea orden ni factura si el gate de Redis está bloqueado', async () => {
+      const { service, redisAssert, store, qvapay } = setup();
+      redisAssert.mockRejectedValueOnce(
+        new AppError('REDIS_CAPACITY_EXCEEDED', { retryAfterSeconds: 3600 }),
+      );
+      const saveOrder = jest.spyOn(store, 'saveOrder');
+
+      await expect(
+        service.create({ productId: 'calculator' }),
+      ).rejects.toMatchObject({
+        code: 'REDIS_CAPACITY_EXCEEDED',
+        retryAfterSeconds: 3600,
+      });
+
+      expect(redisAssert).toHaveBeenCalledWith(60);
+      expect(saveOrder).not.toHaveBeenCalled();
+      expect(qvapay.calls).toHaveLength(0);
+    });
+
+    it('falla cerrado antes de QvaPay si no puede comprobar Redis', async () => {
+      const { service, redisAssert, qvapay } = setup();
+      redisAssert.mockRejectedValueOnce(
+        new AppError('REDIS_CAPACITY_UNAVAILABLE', { retryAfterSeconds: 300 }),
+      );
+
+      await expect(
+        service.create({ productId: 'calculator' }),
+      ).rejects.toMatchObject({
+        code: 'REDIS_CAPACITY_UNAVAILABLE',
+        retryAfterSeconds: 300,
+      });
+      expect(qvapay.calls).toHaveLength(0);
+    });
+
+    it('un replay idempotente devuelve la respuesta cacheada aunque el gate esté bloqueado', async () => {
+      const { service, redisAssert } = setup();
+      const first = await service.create(
+        { productId: 'calculator' },
+        'idem-1',
+      );
+      redisAssert.mockRejectedValueOnce(
+        new AppError('REDIS_CAPACITY_EXCEEDED'),
+      );
+
+      const second = await service.create(
+        { productId: 'calculator' },
+        'idem-1',
+      );
+
+      expect(second.orderId).toBe(first.orderId);
+      expect(redisAssert).toHaveBeenCalledTimes(1);
+    });
+
+    it('mapea un fallo de Redis al adquirir el lock a REDIS_CAPACITY_UNAVAILABLE', async () => {
+      const { service, store, qvapay } = setup();
+      jest.spyOn(store, 'acquireLock').mockRejectedValueOnce(
+        Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+      );
+
+      await expect(
+        service.create({ productId: 'calculator' }, 'idem-down'),
+      ).rejects.toMatchObject({
+        code: 'REDIS_CAPACITY_UNAVAILABLE',
+        retryAfterSeconds: 300,
+      });
+      expect(qvapay.calls).toHaveLength(0);
+    });
+
+    it('mapea un fallo de Redis al leer la idempotencia a REDIS_CAPACITY_UNAVAILABLE', async () => {
+      const { service, store, qvapay } = setup();
+      jest.spyOn(store, 'getIdempotency').mockRejectedValueOnce(
+        Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+      );
+
+      await expect(
+        service.create({ productId: 'calculator' }, 'idem-read-down'),
+      ).rejects.toMatchObject({ code: 'REDIS_CAPACITY_UNAVAILABLE' });
+      expect(qvapay.calls).toHaveLength(0);
+    });
+
+    it('no convierte una factura creada en error si falla liberar el lock', async () => {
+      const { service, releaseLock } = setup();
+      releaseLock.mockRejectedValueOnce(new Error('redis down'));
+
+      await expect(
+        service.create({ productId: 'calculator' }, 'idem-lock-release'),
+      ).resolves.toMatchObject({ amountCents: 19 });
     });
   });
 
