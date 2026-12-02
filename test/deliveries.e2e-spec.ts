@@ -24,6 +24,7 @@ describe('Deliveries (e2e)', () => {
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
     await testApp.app.close();
   });
 
@@ -126,5 +127,37 @@ describe('Deliveries (e2e)', () => {
     expect(
       String(response.headers['access-control-allow-headers']).toLowerCase(),
     ).toContain('x-delivery-token');
+  });
+
+  it('sirve una entrega ya pagada aunque Redis esté caído', async () => {
+    const receipt = await createDelivery();
+    jest
+      .spyOn(testApp.kv, 'setIfAbsent')
+      .mockRejectedValue(
+        Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+      );
+
+    const response = await request(testApp.app.getHttpServer())
+      .get(`/api/deliveries/${receipt.id}`)
+      .set('x-delivery-token', receipt.token)
+      .buffer(true)
+      .parse((res, callback) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => callback(null, Buffer.concat(chunks)));
+      })
+      .expect(200)
+      .expect('Cache-Control', 'no-store');
+
+    expect(Buffer.compare(response.body as Buffer, BINARY)).toBe(0);
+    await expect(
+      testApp.storage.get(`deliveries/${receipt.id}`),
+    ).resolves.toBeNull();
+
+    const second = await request(testApp.app.getHttpServer())
+      .get(`/api/deliveries/${receipt.id}`)
+      .set('x-delivery-token', receipt.token)
+      .expect(404);
+    expect((second.body as ErrorBody).code).toBe('DELIVERY_NOT_FOUND');
   });
 });

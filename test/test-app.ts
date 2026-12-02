@@ -19,6 +19,10 @@ import {
   STORAGE_CAPACITY,
   type StorageCapacityPort,
 } from '../src/infrastructure/storage/storage-capacity.port';
+import {
+  REDIS_CAPACITY,
+  type RedisCapacityPort,
+} from '../src/infrastructure/redis/redis-capacity.port';
 import { FakeQvaPayClient } from './fakes/fake-qvapay-client';
 
 export interface TestApp {
@@ -29,6 +33,7 @@ export interface TestApp {
   storage: MemoryObjectStorage;
   permissionService: PermissionService;
   capacity: StorageCapacityPort;
+  redisCapacity: RedisCapacityPort;
   logs: { lines: string[] };
 }
 
@@ -65,6 +70,7 @@ export async function createTestApp(): Promise<TestApp> {
     storage: app.get<MemoryObjectStorage>(OBJECT_STORAGE),
     permissionService: app.get(PermissionService),
     capacity: app.get<StorageCapacityPort>(STORAGE_CAPACITY),
+    redisCapacity: app.get<RedisCapacityPort>(REDIS_CAPACITY),
     logs,
   };
 }

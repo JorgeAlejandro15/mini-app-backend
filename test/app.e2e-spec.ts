@@ -9,6 +9,10 @@ import { configureApp } from '../src/app.setup';
 import { AppConfigService } from '../src/common/config/app-config.service';
 import type { HealthResponse } from '../src/modules/health/health.service';
 import type { ErrorResponse } from '../src/common/errors/error-response.factory';
+import {
+  REDIS_CAPACITY,
+  type RedisCapacityPort,
+} from '../src/infrastructure/redis/redis-capacity.port';
 
 describe('Health (e2e)', () => {
   let app: NestFastifyApplication;
@@ -52,6 +56,40 @@ describe('Health (e2e)', () => {
     for (const forbidden of ['bucket', 'endpoint', 'accessKey', 'secret']) {
       expect(serialized).not.toContain(forbidden);
     }
+  });
+
+  it('GET /api/health incluye la capacidad de Redis cuando el gate está activo', async () => {
+    const redisCapacity = app.get<RedisCapacityPort>(REDIS_CAPACITY);
+    jest.spyOn(redisCapacity, 'enabled', 'get').mockReturnValue(true);
+    jest.spyOn(redisCapacity, 'inspect').mockResolvedValue({
+      status: 'warning',
+      usedCommands: 400_000,
+      limitCommands: 500_000,
+      marginCommands: 50_000,
+      usableCommands: 450_000,
+      remainingCommands: 50_000,
+      reserveCommands: 60,
+      warningPercent: 85,
+      bandwidthBytes: 1_000,
+      storageBytes: 2_000,
+      checkedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/api/health')
+      .expect(200);
+    const body = res.body as HealthResponse;
+
+    expect(body.checks.redis).toMatchObject({
+      status: 'ok',
+      driver: 'memory',
+      capacity: {
+        status: 'warning',
+        usedCommands: 400_000,
+        usableCommands: 450_000,
+      },
+    });
+    expect(res.headers['cache-control']).toBe('no-store');
   });
 
   it('devuelve un x-request-id UUID v4 distinto por petición', async () => {
@@ -114,6 +152,7 @@ describe('Health (e2e)', () => {
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
     await app.close();
   });
 });

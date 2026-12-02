@@ -348,4 +348,57 @@ describe('Payments (e2e)', () => {
     expect(testApp.qvapay.calls).toHaveLength(0);
     spy.mockRestore();
   });
+
+  it('no crea factura si el gate de Redis está bloqueado', async () => {
+    const spy = jest
+      .spyOn(testApp.redisCapacity, 'assertCanRun')
+      .mockRejectedValueOnce(
+        new AppError('REDIS_CAPACITY_EXCEEDED', { retryAfterSeconds: 3600 }),
+      );
+
+    const response = await create('calculator').expect(503);
+
+    expect(response.body).toMatchObject({
+      code: 'REDIS_CAPACITY_EXCEEDED',
+      statusCode: 503,
+    });
+    expect(response.headers['retry-after']).toBe('3600');
+    expect(testApp.qvapay.calls).toHaveLength(0);
+    spy.mockRestore();
+  });
+
+  it('responde 503 REDIS_CAPACITY_UNAVAILABLE si no puede comprobar Redis', async () => {
+    const spy = jest
+      .spyOn(testApp.redisCapacity, 'assertCanRun')
+      .mockRejectedValueOnce(
+        new AppError('REDIS_CAPACITY_UNAVAILABLE', { retryAfterSeconds: 300 }),
+      );
+
+    const response = await create('calculator').expect(503);
+
+    expect(response.body).toMatchObject({
+      code: 'REDIS_CAPACITY_UNAVAILABLE',
+      statusCode: 503,
+    });
+    expect(response.headers['retry-after']).toBe('300');
+    expect(testApp.qvapay.calls).toHaveLength(0);
+    spy.mockRestore();
+  });
+
+  it('un replay idempotente devuelve la factura aunque el gate esté bloqueado', async () => {
+    const first = await create('calculator', 'idem-e2e').expect(201);
+    const spy = jest
+      .spyOn(testApp.redisCapacity, 'assertCanRun')
+      .mockRejectedValue(
+        new AppError('REDIS_CAPACITY_EXCEEDED', { retryAfterSeconds: 3600 }),
+      );
+
+    const second = await create('calculator', 'idem-e2e').expect(201);
+
+    expect((second.body as CreateBody).orderId).toBe(
+      (first.body as CreateBody).orderId,
+    );
+    expect(testApp.qvapay.calls).toHaveLength(1);
+    spy.mockRestore();
+  });
 });
