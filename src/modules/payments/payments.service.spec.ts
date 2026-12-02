@@ -569,4 +569,59 @@ describe('PaymentsService', () => {
       ).toBe(false);
     });
   });
+
+  describe('post-payment Redis failures', () => {
+    it('maps a Redis failure in verify to 503 SERVICE_UNAVAILABLE', async () => {
+      const { service, store } = setup();
+      jest
+        .spyOn(store, 'getOrder')
+        .mockRejectedValueOnce(
+          Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+        );
+
+      await expect(
+        service.verify({
+          orderId: '00000000-0000-4000-8000-000000000000',
+          transactionUuid: '00000000-0000-4000-8000-000000000001',
+        }),
+      ).rejects.toMatchObject({
+        code: 'SERVICE_UNAVAILABLE',
+        statusCode: 503,
+        retryAfterSeconds: 300,
+      });
+    });
+
+    it('maps a Redis failure in consume to 503 SERVICE_UNAVAILABLE', async () => {
+      const { service, store, qvapay, clock } = setup();
+      clock.advanceMinutes(400 * 24 * 60);
+      const created = await service.create({ productId: 'quote' });
+      qvapay.setNextTransaction({
+        uuid: created.transactionUuid,
+        remoteId: created.orderId,
+        amount: created.amount,
+        status: 'paid',
+      });
+      const verified = await service.verify({
+        orderId: created.orderId,
+        transactionUuid: created.transactionUuid,
+      });
+      jest
+        .spyOn(store, 'consumeGrant')
+        .mockRejectedValueOnce(
+          Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+        );
+
+      await expect(
+        service.consume({
+          permission: verified.permission,
+          grantType: 'quotes',
+          requestId: '00000000-0000-4000-8000-000000000000',
+        }),
+      ).rejects.toMatchObject({
+        code: 'SERVICE_UNAVAILABLE',
+        statusCode: 503,
+        retryAfterSeconds: 300,
+      });
+    });
+  });
 });

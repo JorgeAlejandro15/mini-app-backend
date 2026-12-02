@@ -231,6 +231,20 @@ export class PaymentsService {
   }
 
   async verify(dto: VerifyPaymentDto): Promise<VerifyPaymentResponse> {
+    try {
+      return await this.verifyInner(dto);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      this.logger.event('error', 'payment.verify.redis_failure', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+      throw new AppError('SERVICE_UNAVAILABLE', {
+        retryAfterSeconds: 300,
+      });
+    }
+  }
+
+  private async verifyInner(dto: VerifyPaymentDto): Promise<VerifyPaymentResponse> {
     const order = await this.store.getOrder(dto.orderId);
     if (!order) throw new AppError('PAYMENT_NOT_FOUND');
     if (order.transactionUuid !== dto.transactionUuid) {
@@ -320,6 +334,20 @@ export class PaymentsService {
   }
 
   async consume(dto: ConsumeGrantDto): Promise<ConsumeGrantResponse> {
+    try {
+      return await this.consumeInner(dto);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      this.logger.event('error', 'payment.consume.redis_failure', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+      throw new AppError('SERVICE_UNAVAILABLE', {
+        retryAfterSeconds: 300,
+      });
+    }
+  }
+
+  private async consumeInner(dto: ConsumeGrantDto): Promise<ConsumeGrantResponse> {
     const payload = this.permissions.verify(dto.permission);
     const grant = payload.grants.find(
       (candidate) => candidate.type === dto.grantType,
