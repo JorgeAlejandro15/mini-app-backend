@@ -29,10 +29,22 @@ export function configureApp(
   new RequestLifecycleHooks(requestContext, logger).register(
     adapter.getInstance(),
   );
+  adapter
+    .getInstance()
+    .addContentTypeParser(
+      'application/octet-stream',
+      { parseAs: 'buffer' },
+      (_request, body, done) => done(null, body),
+    );
   app.setGlobalPrefix('api');
   app.enableCors({
     origin: config.value.http.corsOrigins,
-    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'Idempotency-Key',
+      'x-delivery-token',
+    ],
     exposedHeaders: ['x-request-id', 'Retry-After'],
   });
   app.useGlobalFilters(

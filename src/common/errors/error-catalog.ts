@@ -79,11 +79,24 @@ export const ERROR_CATALOG = {
     statusCode: 409,
     message: 'Este permiso ya se usó para publicar otro catálogo.',
   },
+  GRANT_EXHAUSTED: {
+    statusCode: 409,
+    message: 'Ya usaste todas las descargas incluidas en tu pago.',
+  },
   CATALOG_NOT_FOUND: {
     statusCode: 404,
     message: 'El catálogo no existe o el enlace es incorrecto.',
   },
   CATALOG_EXPIRED: { statusCode: 410, message: 'Este catálogo ha caducado.' },
+  DELIVERY_NOT_FOUND: {
+    statusCode: 404,
+    message: 'Este enlace de descarga no existe. Vuelve a generar el archivo.',
+  },
+  DELIVERY_EXPIRED: {
+    statusCode: 410,
+    message:
+      'Este enlace de descarga caducó o ya se usó. Vuelve a generar el archivo.',
+  },
   PAYLOAD_TOO_LARGE: {
     statusCode: 413,
     message:

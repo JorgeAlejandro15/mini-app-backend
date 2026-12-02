@@ -1,12 +1,27 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { KEY_VALUE_STORE } from '../../infrastructure/redis/key-value-store.port';
+import { AppError } from '../../common/errors/app-error';
 import type { KeyValueStore } from '../../infrastructure/redis/key-value-store.port';
+import { KEY_VALUE_STORE } from '../../infrastructure/redis/key-value-store.port';
 import { CreatePaymentResponse, PaymentOrder } from './payment-order';
 
 const DAY_SECONDS = 86_400;
 const ORDER_TTL = 7 * DAY_SECONDS;
 const IDEMPOTENCY_TTL = 15 * 60;
 const LOCK_TTL_MS = 30_000;
+
+export interface GrantConsumptionInput {
+  jti: string;
+  type: string;
+  quantity: number;
+  ttlSeconds: number;
+  requestId: string;
+}
+
+export interface GrantConsumptionResult {
+  consumed: boolean;
+  remaining: number;
+  duplicate?: boolean;
+}
 
 export interface IdempotencyRecord {
   orderId: string;
@@ -152,5 +167,32 @@ export class PaymentStore {
     return existing === null
       ? { record, created: true }
       : { record: existing, created: false };
+  }
+
+  async consumeGrant(
+    input: GrantConsumptionInput,
+  ): Promise<GrantConsumptionResult> {
+    const idemKey = `grant:consume:${input.jti}:${input.type}:${input.requestId}`;
+    const usageKey = `grant:usage:${input.jti}:${input.type}`;
+    const lockKey = `grant:lock:${input.jti}:${input.type}`;
+    const token = await this.kv.acquireLock(lockKey, LOCK_TTL_MS);
+    if (!token)
+      throw new AppError('REQUEST_IN_PROGRESS', { retryAfterSeconds: 2 });
+
+    try {
+      const previous = await this.kv.get<GrantConsumptionResult>(idemKey);
+      if (previous) return { ...previous, duplicate: true };
+
+      const used = (await this.kv.get<number>(usageKey)) ?? 0;
+      if (used >= input.quantity) return { consumed: false, remaining: 0 };
+
+      const remaining = input.quantity - used - 1;
+      await this.kv.set(usageKey, used + 1, input.ttlSeconds);
+      const result: GrantConsumptionResult = { consumed: true, remaining };
+      await this.kv.set(idemKey, result, input.ttlSeconds + 60);
+      return result;
+    } finally {
+      await this.kv.releaseLock(lockKey, token);
+    }
   }
 }

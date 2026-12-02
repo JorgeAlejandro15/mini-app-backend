@@ -13,6 +13,7 @@ import { QvaPayModule } from './infrastructure/qvapay/qvapay.module';
 import { StorageModule } from './infrastructure/storage/storage.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CatalogsModule } from './modules/catalogs/catalogs.module';
+import { DeliveriesModule } from './modules/deliveries/deliveries.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { CatalogsModule } from './modules/catalogs/catalogs.module';
     StorageModule,
     PaymentsModule,
     CatalogsModule,
+    DeliveriesModule,
     ThrottlerModule.forRootAsync({
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => {
@@ -50,6 +52,11 @@ import { CatalogsModule } from './modules/catalogs/catalogs.module';
               name: 'publish',
               ttl: http.throttleTtlSeconds * 1000,
               limit: http.throttlePublishLimit,
+            },
+            {
+              name: 'delivery',
+              ttl: http.throttleTtlSeconds * 1000,
+              limit: http.throttleDeliveryLimit,
             },
           ],
         };

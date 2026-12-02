@@ -61,7 +61,7 @@ export class R2ObjectStorage {
     );
   }
 
-  async usage(): Promise<StorageUsage> {
+  async usage(prefix?: string): Promise<StorageUsage> {
     let bytes = 0;
     let objectCount = 0;
     let continuationToken: string | undefined;
@@ -73,6 +73,7 @@ export class R2ObjectStorage {
           Bucket: this.bucket,
           MaxKeys: 1000,
           ContinuationToken: continuationToken,
+          ...(prefix !== undefined ? { Prefix: prefix } : {}),
         }),
       );
       if (result.IsTruncated && !result.NextContinuationToken) {

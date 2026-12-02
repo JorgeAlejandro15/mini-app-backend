@@ -69,4 +69,52 @@ describe('PaymentStore', () => {
     await store.markWebhookEvent(key);
     expect(await store.hasWebhookEvent(key)).toBe(true);
   });
+
+  it('consumes a grant until its quantity is exhausted', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    const input = {
+      jti: 'order-1',
+      type: 'quotes',
+      quantity: 2,
+      ttlSeconds: 3600,
+    };
+
+    expect(await store.consumeGrant({ ...input, requestId: 'req-1' })).toEqual({
+      consumed: true,
+      remaining: 1,
+    });
+    expect(await store.consumeGrant({ ...input, requestId: 'req-2' })).toEqual({
+      consumed: true,
+      remaining: 0,
+    });
+    expect(await store.consumeGrant({ ...input, requestId: 'req-3' })).toEqual({
+      consumed: false,
+      remaining: 0,
+    });
+  });
+
+  it('does not consume twice for the same requestId', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    const input = {
+      jti: 'order-1',
+      type: 'quotes',
+      quantity: 2,
+      ttlSeconds: 3600,
+      requestId: 'req-1',
+    };
+
+    expect(await store.consumeGrant(input)).toEqual({
+      consumed: true,
+      remaining: 1,
+    });
+    expect(await store.consumeGrant(input)).toEqual({
+      consumed: true,
+      remaining: 1,
+      duplicate: true,
+    });
+    expect(await store.consumeGrant({ ...input, requestId: 'req-2' })).toEqual({
+      consumed: true,
+      remaining: 0,
+    });
+  });
 });

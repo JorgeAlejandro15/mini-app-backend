@@ -13,6 +13,44 @@ describe('validateEnv', () => {
     expect(env.LOG_LEVEL).toBe('info');
   });
 
+  it('trata REDIS_URL vacío como ausente en desarrollo', () => {
+    const env = validateEnv({
+      NODE_ENV: 'development',
+      PERMISSION_SECRET: 'x'.repeat(32),
+      REDIS_URL: '',
+    });
+    expect(env.REDIS_URL).toBeUndefined();
+  });
+
+  it('acepta las variables opcionales vacías del .env.example en desarrollo', () => {
+    const env = validateEnv({
+      NODE_ENV: 'development',
+      PERMISSION_SECRET: 'x'.repeat(32),
+      QVAPAY_APP_ID: '',
+      QVAPAY_APP_SECRET: '',
+      QVAPAY_WEBHOOK_URL: '',
+      REDIS_URL: '',
+      R2_ACCOUNT_ID: '',
+      R2_ACCESS_KEY_ID: '',
+      R2_SECRET_ACCESS_KEY: '',
+      R2_BUCKET: '',
+      R2_ENDPOINT: '',
+    });
+    expect(env.REDIS_URL).toBeUndefined();
+    expect(env.QVAPAY_WEBHOOK_URL).toBeUndefined();
+    expect(env.R2_ENDPOINT).toBeUndefined();
+  });
+
+  it('rechaza un REDIS_URL con formato inválido', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'development',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        REDIS_URL: 'localhost:6379',
+      }),
+    ).toThrow(/REDIS_URL/);
+  });
+
   it('convierte números y booleanos explícitamente', () => {
     const env = validateEnv({
       NODE_ENV: 'test',
@@ -82,5 +120,46 @@ describe('validateEnv', () => {
         R2_FREE_TIER_STORAGE_BYTES: '10000000001',
       }),
     ).toThrow(/R2_FREE_TIER_STORAGE_BYTES/);
+  });
+
+  it('aplica los límites de entregas efímeras por defecto', () => {
+    const env = validateEnv({
+      NODE_ENV: 'test',
+      PERMISSION_SECRET: 'x'.repeat(32),
+    });
+    expect(env.DELIVERY_TTL_SECONDS).toBe(600);
+    expect(env.DELIVERY_MAX_BYTES).toBe(5 * 1024 * 1024);
+    expect(env.DELIVERY_STORAGE_QUOTA_BYTES).toBe(500_000_000);
+    expect(env.THROTTLE_DELIVERY_LIMIT).toBe(10);
+  });
+
+  it('rechaza entregas con TTL demasiado corto', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        DELIVERY_TTL_SECONDS: '30',
+      }),
+    ).toThrow(/DELIVERY_TTL_SECONDS/);
+  });
+
+  it('rechaza entregas por encima del body limit de 5 MiB', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        DELIVERY_MAX_BYTES: '5242881',
+      }),
+    ).toThrow(/DELIVERY_MAX_BYTES/);
+  });
+
+  it('rechaza una cuota de entregas demasiado pequeña', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        DELIVERY_STORAGE_QUOTA_BYTES: '9999999',
+      }),
+    ).toThrow(/DELIVERY_STORAGE_QUOTA_BYTES/);
   });
 });

@@ -8,6 +8,7 @@ export interface CreatePaymentResponse {
   currency: 'USD';
   expiresAt: string;
   payUrl: string;
+  status: 'paid' | 'pending';
 }
 
 export type PaymentOrderStatus =

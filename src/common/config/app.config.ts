@@ -45,6 +45,11 @@ export interface AppConfig {
     };
     publicCatalogBaseUrl: string;
   };
+  delivery: {
+    ttlSeconds: number;
+    maxBytes: number;
+    quotaBytes: number;
+  };
   http: {
     corsOrigins: string[];
     trustProxy: boolean;
@@ -53,6 +58,7 @@ export interface AppConfig {
     throttleCreateLimit: number;
     throttleVerifyLimit: number;
     throttlePublishLimit: number;
+    throttleDeliveryLimit: number;
   };
   swaggerEnabled: boolean;
 }
@@ -96,7 +102,7 @@ export function loadConfiguration(
       secret: get<string>('PERMISSION_SECRET') ?? '',
       issuer: 'qvatools',
       audience: 'qvatools-permission',
-      calculatorTtlMinutes: number('PERMISSION_CALCULATOR_TTL_MINUTES', 60),
+      calculatorTtlMinutes: number('PERMISSION_CALCULATOR_TTL_MINUTES', 35),
       quotesTtlMinutes: number('PERMISSION_QUOTES_TTL_MINUTES', 1440),
       catalogTtlMinutes: number('PERMISSION_CATALOG_TTL_MINUTES', 10080),
     },
@@ -144,6 +150,11 @@ export function loadConfiguration(
         get<string>('PUBLIC_CATALOG_BASE_URL') ??
         'http://localhost:5173/catalogo',
     },
+    delivery: {
+      ttlSeconds: number('DELIVERY_TTL_SECONDS', 600),
+      maxBytes: number('DELIVERY_MAX_BYTES', 5 * 1024 * 1024),
+      quotaBytes: number('DELIVERY_STORAGE_QUOTA_BYTES', 500_000_000),
+    },
     http: {
       corsOrigins: stringList('CORS_ORIGINS', ['http://localhost:5173']),
       trustProxy: bool('TRUST_PROXY', false),
@@ -152,6 +163,7 @@ export function loadConfiguration(
       throttleCreateLimit: number('THROTTLE_CREATE_LIMIT', 10),
       throttleVerifyLimit: number('THROTTLE_VERIFY_LIMIT', 30),
       throttlePublishLimit: number('THROTTLE_PUBLISH_LIMIT', 5),
+      throttleDeliveryLimit: number('THROTTLE_DELIVERY_LIMIT', 10),
     },
     swaggerEnabled: bool('SWAGGER_ENABLED', true),
   };

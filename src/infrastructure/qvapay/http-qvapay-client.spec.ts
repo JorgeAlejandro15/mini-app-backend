@@ -29,10 +29,14 @@ describe('HttpQvaPayClient', () => {
     fetchMock.mockRestore();
   });
 
-  it('sends app-id, app-secret, amount and remote_id', async () => {
+  it('sends a numeric amount and reads the real url field', async () => {
     fetchMock.mockResolvedValue(
       new Response(
-        JSON.stringify({ transaction_uuid: 'tx-1', pay_url: 'https://pay/1' }),
+        JSON.stringify({
+          transaction_uuid: 'tx-1',
+          url: 'https://pay/1',
+          status: 'pending',
+        }),
         { status: 201 },
       ),
     );
@@ -43,6 +47,7 @@ describe('HttpQvaPayClient', () => {
     expect(result).toEqual({
       transactionUuid: 'tx-1',
       payUrl: 'https://pay/1',
+      status: 'pending',
     });
     const calls = fetchMock.mock.calls as unknown[][];
     const init = calls[0][1] as RequestInit;
@@ -51,17 +56,53 @@ describe('HttpQvaPayClient', () => {
     expect(headers['app-id']).toBe('app-id');
     expect(headers['app-secret']).toBe('app-secret');
     expect(body.remote_id).toBe('order-1');
-    expect(body.amount).toBe('0.99');
+    expect(body.amount).toBe(0.99);
   });
 
-  it('normalizes a nested transaction response', async () => {
+  it('still accepts the legacy pay_url field', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({ transaction_uuid: 'tx-2', pay_url: 'https://pay/2' }),
+        { status: 201 },
+      ),
+    );
+    const client = new HttpQvaPayClient(config, logger);
+
+    await expect(client.createInvoice(input)).resolves.toEqual({
+      transactionUuid: 'tx-2',
+      payUrl: 'https://pay/2',
+    });
+  });
+
+  it('accepts test-mode invoices without a url and derives the pay URL', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          transaction_uuid: 'tx-test',
+          status: 'paid',
+          test: true,
+          reference: 'TEST-abc',
+        }),
+        { status: 200 },
+      ),
+    );
+    const client = new HttpQvaPayClient(config, logger);
+
+    await expect(client.createInvoice(input)).resolves.toEqual({
+      transactionUuid: 'tx-test',
+      payUrl: 'https://www.qvapay.com/pay/tx-test',
+      status: 'paid',
+    });
+  });
+
+  it('normalizes a nested transaction response with numeric amount', async () => {
     fetchMock.mockResolvedValue(
       new Response(
         JSON.stringify({
           transaction: {
             uuid: 'tx-1',
             remote_id: 'order-1',
-            amount: '0.99',
+            amount: 25,
             status: 'paid',
             PaidBy: 'should-not-be-read',
           },
@@ -74,8 +115,30 @@ describe('HttpQvaPayClient', () => {
     await expect(client.getTransaction('tx-1')).resolves.toEqual({
       uuid: 'tx-1',
       remoteId: 'order-1',
-      amount: '0.99',
+      amount: '25',
       status: 'paid',
+    });
+  });
+
+  it('normalizes a decimal numeric amount without losing cents', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          transaction: {
+            uuid: 'tx-3',
+            remote_id: 'order-3',
+            amount: 0.15,
+            status: 'pending',
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const client = new HttpQvaPayClient(config, logger);
+
+    await expect(client.getTransaction('tx-3')).resolves.toMatchObject({
+      amount: '0.15',
+      status: 'pending',
     });
   });
 

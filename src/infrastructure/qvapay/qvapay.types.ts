@@ -9,6 +9,7 @@ export interface CreateInvoiceInput {
 export interface CreatedInvoice {
   transactionUuid: string;
   payUrl: string;
+  status?: 'paid' | 'pending';
 }
 
 export interface QvaPayTransaction {

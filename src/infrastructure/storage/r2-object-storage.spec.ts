@@ -32,6 +32,35 @@ describe('R2ObjectStorage', () => {
     expect(sent[1].input).toMatchObject({ ContinuationToken: 't1' });
   });
 
+  it('mide un prefijo concreto para la cuota de entregas', async () => {
+    const send = jest.fn().mockResolvedValue({
+      Contents: [{ Key: 'deliveries/a', Size: 12 }],
+      IsTruncated: false,
+    });
+    const storage = new R2ObjectStorage({ send } as never, 'bucket');
+
+    await expect(storage.usage('deliveries/')).resolves.toEqual({
+      objectCount: 1,
+      bytes: 12,
+    });
+    expect(commands(send)[0].input).toMatchObject({
+      Bucket: 'bucket',
+      MaxKeys: 1000,
+      Prefix: 'deliveries/',
+    });
+  });
+
+  it('no envía Prefix cuando mide el bucket completo', async () => {
+    const send = jest.fn().mockResolvedValue({
+      Contents: [],
+      IsTruncated: false,
+    });
+    const storage = new R2ObjectStorage({ send } as never, 'bucket');
+
+    await storage.usage();
+    expect(commands(send)[0].input).not.toHaveProperty('Prefix');
+  });
+
   it('falla cerrado si la paginación queda truncada sin token', async () => {
     const storage = new R2ObjectStorage(
       {

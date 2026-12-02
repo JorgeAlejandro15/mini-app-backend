@@ -5,6 +5,7 @@ export const THROTTLER_NAMES = [
   'create',
   'verify',
   'publish',
+  'delivery',
 ] as const;
 
 export type ThrottlerName = (typeof THROTTLER_NAMES)[number];

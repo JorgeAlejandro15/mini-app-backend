@@ -33,8 +33,8 @@ export class ProductsService {
     return [
       {
         id: 'calculator',
-        name: 'Calculadora (60 min)',
-        description: 'Desbloquea la calculadora durante 60 minutos.',
+        name: 'Calculadora (35 min)',
+        description: 'Desbloquea la calculadora durante 35 minutos.',
         priceCents: prices.calculator,
         currency: 'USD',
         grants: calculator(),
@@ -75,7 +75,7 @@ export class ProductsService {
         id: 'entrepreneur-pack',
         name: 'Pack Emprendedor',
         description:
-          'Calculadora 60 min, 5 cotizaciones y catálogo de 30 días.',
+          'Calculadora 35 min, 5 cotizaciones y catálogo de 30 días.',
         priceCents: prices.entrepreneurPack,
         currency: 'USD',
         grants: [...calculator(), ...quotes(5), ...catalog(30)],

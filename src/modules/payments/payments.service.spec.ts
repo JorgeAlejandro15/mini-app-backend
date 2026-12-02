@@ -100,6 +100,19 @@ describe('PaymentsService', () => {
       expect(savedBefore).toBe(true);
     });
 
+    it('expone el estado paid de las facturas de prueba en la respuesta', async () => {
+      const { qvapay, service } = setup();
+      jest.spyOn(qvapay, 'createInvoice').mockResolvedValueOnce({
+        transactionUuid: 'tx-paid',
+        payUrl: 'https://pay.test/paid',
+        status: 'paid',
+      });
+
+      const result = await createOrder(service);
+
+      expect(result.status).toBe('paid');
+    });
+
     it('reuses the response for the same idempotency key and product', async () => {
       const { qvapay, service } = setup();
       const first = await service.create({ productId: 'calculator' }, 'idem-1');

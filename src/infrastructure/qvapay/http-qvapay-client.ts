@@ -22,7 +22,7 @@ export class HttpQvaPayClient implements QvaPayClient {
     const json = await this.post(
       'create_invoice',
       {
-        amount: input.amount,
+        amount: Number(input.amount),
         description: input.description,
         remote_id: input.remoteId,
         expire_at: input.expireAt,
@@ -31,11 +31,23 @@ export class HttpQvaPayClient implements QvaPayClient {
       'create_invoice',
     );
 
-    const candidate = json as { transaction_uuid?: unknown; pay_url?: unknown };
-    if (
-      typeof candidate.transaction_uuid !== 'string' ||
-      typeof candidate.pay_url !== 'string'
-    ) {
+    const candidate = json as {
+      transaction_uuid?: unknown;
+      url?: unknown;
+      pay_url?: unknown;
+      status?: unknown;
+    };
+    if (typeof candidate.transaction_uuid !== 'string') {
+      throw new QvaPayError(
+        'invalid_response',
+        'Respuesta de QvaPay no válida.',
+      );
+    }
+    const payUrl =
+      candidate.url ??
+      candidate.pay_url ??
+      `https://www.qvapay.com/pay/${candidate.transaction_uuid}`;
+    if (typeof payUrl !== 'string') {
       throw new QvaPayError(
         'invalid_response',
         'Respuesta de QvaPay no válida.',
@@ -43,7 +55,10 @@ export class HttpQvaPayClient implements QvaPayClient {
     }
     return {
       transactionUuid: candidate.transaction_uuid,
-      payUrl: candidate.pay_url,
+      payUrl,
+      ...(candidate.status === 'paid' || candidate.status === 'pending'
+        ? { status: candidate.status }
+        : {}),
     };
   }
 
@@ -61,10 +76,11 @@ export class HttpQvaPayClient implements QvaPayClient {
       status?: unknown;
     };
     const status = candidate.status;
+    const amount = candidate.amount;
     if (
       typeof candidate.uuid !== 'string' ||
       typeof candidate.remote_id !== 'string' ||
-      typeof candidate.amount !== 'string' ||
+      (typeof amount !== 'string' && typeof amount !== 'number') ||
       typeof status !== 'string' ||
       !VALID_STATUSES.includes(status as (typeof VALID_STATUSES)[number])
     ) {
@@ -76,7 +92,7 @@ export class HttpQvaPayClient implements QvaPayClient {
     return {
       uuid: candidate.uuid,
       remoteId: candidate.remote_id,
-      amount: candidate.amount,
+      amount: String(amount),
       status: status as QvaPayTransaction['status'],
     };
   }
@@ -118,7 +134,20 @@ export class HttpQvaPayClient implements QvaPayClient {
         outcome: 'success',
         durationMs: Date.now() - startedAt,
       });
-      return (await response.json()) as unknown;
+      const text = await response.text();
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        this.logger.event('warn', `qvapay.${operation}.response`, {
+          httpStatus: response.status,
+          contentType: response.headers.get('content-type'),
+          prefix: text.slice(0, 120),
+        });
+        throw new QvaPayError(
+          'invalid_response',
+          'Respuesta de QvaPay no válida.',
+        );
+      }
     } catch (error) {
       if (error instanceof QvaPayError) {
         this.logger.event('warn', `qvapay.${operation}.failure`, {

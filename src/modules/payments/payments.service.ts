@@ -21,6 +21,7 @@ import * as StoreNS from './payment.store';
 import { CreatePaymentResponse, PaymentOrder } from './payment-order';
 import { ProductId } from '../products/product.types';
 import { PermissionGrant } from './permission.types';
+import { ConsumeGrantDto } from './dto/consume-grant.dto';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { VerifyPaymentDto } from './dto/verify-payment.dto';
 import { WebhookDto } from './dto/webhook.dto';
@@ -40,6 +41,23 @@ export interface VerifyPaymentResponse {
   permission: string;
   permissionExpiresAt: string;
   grants: PermissionGrant[];
+}
+
+export interface VerifiedPermissionResponse {
+  orderId: string;
+  productId: ProductId;
+  permissionExpiresAt: string;
+  grants: PermissionGrant[];
+}
+
+export interface ConsumeGrantResponse {
+  orderId: string;
+  productId: ProductId;
+  grantType: 'quotes';
+  consumed: true;
+  remaining: number;
+  expiresAt: string;
+  duplicate?: boolean;
 }
 
 @Injectable()
@@ -110,6 +128,7 @@ export class PaymentsService {
 
       let transactionUuid: string;
       let payUrl: string;
+      let invoiceStatus: 'paid' | 'pending' = 'pending';
       try {
         const invoice = await this.qvapay.createInvoice({
           amount: formatCents(order.amountCents),
@@ -120,6 +139,7 @@ export class PaymentsService {
         });
         transactionUuid = invoice.transactionUuid;
         payUrl = invoice.payUrl;
+        invoiceStatus = invoice.status === 'paid' ? 'paid' : 'pending';
       } catch (error) {
         if (error instanceof AppError) throw error;
         await this.markFailed(orderId);
@@ -147,6 +167,7 @@ export class PaymentsService {
         currency: 'USD',
         expiresAt: invoiceExpiresAt,
         payUrl,
+        status: invoiceStatus,
       };
 
       if (idempotencyKey) {
@@ -261,6 +282,55 @@ export class PaymentsService {
       throw new AppError('PAYMENT_CANCELLED');
     if (transaction.status === 'failed') throw new AppError('PAYMENT_FAILED');
     throw new AppError('PAYMENT_PROVIDER_ERROR');
+  }
+
+  verifyPermission(token: string): VerifiedPermissionResponse {
+    const payload = this.permissions.verify(token);
+    return {
+      orderId: payload.jti,
+      productId: payload.productId,
+      permissionExpiresAt: new Date(payload.exp * 1000).toISOString(),
+      grants: payload.grants,
+    };
+  }
+
+  async consume(dto: ConsumeGrantDto): Promise<ConsumeGrantResponse> {
+    const payload = this.permissions.verify(dto.permission);
+    const grant = payload.grants.find(
+      (candidate) => candidate.type === dto.grantType,
+    );
+    if (!grant || grant.quantity === undefined) {
+      throw new AppError('PERMISSION_REQUIRED');
+    }
+
+    const now = this.clock.now();
+    const expiresAtMs = Date.parse(grant.expiresAt);
+    if (expiresAtMs <= now.getTime()) {
+      throw new AppError('PERMISSION_EXPIRED');
+    }
+    const ttlSeconds = Math.max(
+      1,
+      Math.ceil((expiresAtMs - now.getTime()) / 1000),
+    );
+
+    const result = await this.store.consumeGrant({
+      jti: payload.jti,
+      type: dto.grantType,
+      quantity: grant.quantity,
+      ttlSeconds,
+      requestId: dto.requestId,
+    });
+    if (!result.consumed) throw new AppError('GRANT_EXHAUSTED');
+
+    return {
+      orderId: payload.jti,
+      productId: payload.productId,
+      grantType: dto.grantType,
+      consumed: true,
+      remaining: result.remaining,
+      expiresAt: grant.expiresAt,
+      ...(result.duplicate ? { duplicate: true } : {}),
+    };
   }
 
   async handleWebhook(dto: WebhookDto): Promise<WebhookResponse> {

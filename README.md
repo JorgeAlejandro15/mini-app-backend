@@ -78,6 +78,7 @@ src/
     products/      # precios autorizados del servidor
     payments/      # create, verify, webhook, permisos
     catalogs/      # publicar, leer, caducar
+    deliveries/    # ciphertext efímero con token de un solo uso
 test/              # e2e, fakes y utilidades de testing
 ```
 
@@ -103,9 +104,13 @@ El backend **nunca acepta importes del cliente ni simula pagos**. El Modo prueba
 | `POST` | `/api/payments/webhook` | firma HMAC de QvaPay | `no-store` |
 | `POST` | `/api/catalogs/publish` | Bearer con grant `catalog:publish` | `no-store` |
 | `GET` | `/api/catalogs/:slug` | público | `public, max-age=60` |
+| `POST` | `/api/deliveries` | público, `application/octet-stream`, throttle `delivery` | `no-store` |
+| `GET` | `/api/deliveries/:id` | `x-delivery-token` de un solo uso | `no-store` |
 | `GET` | `/api/docs` | público si `SWAGGER_ENABLED=true` | — |
 
 `GET /api/catalogs/:slug` devuelve `410 CATALOG_EXPIRED` si el catálogo existe pero caducó, y `404 CATALOG_NOT_FOUND` si no existe. Los errores de esa ruta llevan `Cache-Control: no-store`.
+
+`POST /api/deliveries` responde `{ id, token, expiresAt }`; el token viaja solo en la cabecera `x-delivery-token` al leer. `GET /api/deliveries/:id` devuelve `404 DELIVERY_NOT_FOUND` si el id o el token no son válidos, y `410 DELIVERY_EXPIRED` si ya se usó o caducó. Las respuestas 503 de cuota solo exponen `code`, `message`, `requestId` y `Retry-After`.
 
 ### Ejemplo de creación
 
@@ -182,6 +187,7 @@ La lista completa, con valores de ejemplo y comentarios, está en [`.env.example
 | R2 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT` | Las cuatro primeras son obligatorias en producción; `R2_ENDPOINT` se deriva de la cuenta |
 | R2 free tier | `R2_FREE_TIER_STORAGE_BYTES`, `R2_STORAGE_SAFETY_MARGIN_BYTES`, `R2_STORAGE_WARNING_PERCENT` | Límites del gate de capacidad |
 | Catálogos | `CATALOG_STORAGE_DRIVER`, `PUBLIC_CATALOG_BASE_URL` | `memory` prohibido en producción |
+| Entregas | `DELIVERY_TTL_SECONDS`, `DELIVERY_MAX_BYTES`, `DELIVERY_STORAGE_QUOTA_BYTES`, `THROTTLE_DELIVERY_LIMIT` | Ciphertext efímero; el máximo no supera 5 MiB |
 | HTTP | `CORS_ORIGINS`, `TRUST_PROXY`, `THROTTLE_*`, `SWAGGER_ENABLED` | Orígenes explícitos, nunca `*` |
 
 > **Nunca envíes al frontend** `QVAPAY_APP_SECRET`, `R2_SECRET_ACCESS_KEY` ni `PERMISSION_SECRET`. El frontend solo recibe el permiso JWT firmado y los datos públicos del catálogo.
@@ -210,13 +216,34 @@ El bucket es privado y el backend solo usa **R2 Standard dentro del free tier**:
 - `blocked` significa que no cabe un catálogo de tamaño máximo; uno más pequeño todavía puede pasar la comprobación real.
 - `POST /api/payments/create` de catálogos y `POST /api/catalogs/publish` responden `503 STORAGE_CAPACITY_EXCEEDED` o `STORAGE_CAPACITY_UNAVAILABLE` **sin cobrar ni consumir permisos**. Es comportamiento esperado, no un fallo genérico.
 
+## Entregas efímeras cifradas
+
+Dentro de QvaPay el contenedor no permite descargas (`<a download>` con blob queda bloqueado por el sandbox). Para entregar PDF, PNG, SVG o JSON sin pedir permisos adicionales:
+
+1. El frontend cifra el archivo en el navegador con **AES-256-GCM**. La clave y el IV se generan en el cliente y **nunca llegan al backend**.
+2. Sube solo el ciphertext a `POST /api/deliveries` como `application/octet-stream` (máximo 5 MiB, el mismo body limit global).
+3. El backend guarda el objeto bajo `deliveries/<id>`, con TTL de 600 s, y devuelve `{ id, token, expiresAt }`. El token es un HMAC-SHA256 de `PERMISSION_SECRET` sobre `delivery:<id>`.
+4. El frontend construye una URL corta al visor estático (`/viewer.html#i=…&t=…&k=…&v=…&n=…&m=…`) y la abre con `QvaPay.openLink`. **El fragmento no se envía al servidor**; el visor lo limpia con `history.replaceState`.
+5. El visor descarga el ciphertext con `x-delivery-token`, lo descifra en el navegador del sistema y ofrece la descarga real.
+
+Reglas de seguridad y capacidad:
+
+- La clave, el IV y el contenido en claro no se registran ni se almacenan en Redis o R2. R2 solo contiene ciphertext efímero; Redis solo la marca `delivery:used:<id>` (TTL) para el consumo único.
+- La lectura es de un solo uso (`SET NX` en Redis). Tras leerla, el objeto se borra de R2. Si R2 falla, se libera la marca y se responde `503 SERVICE_UNAVAILABLE`; si la metadata no declara expiración, se trata como caducada (`410`) y se borra.
+- Cuota propia de entregas: 500 MB (`DELIVERY_STORAGE_QUOTA_BYTES`) y 1.000 objetos. Si no cabe o no se puede medir, `503 STORAGE_CAPACITY_EXCEEDED`/`STORAGE_CAPACITY_UNAVAILABLE` **sin escribir nada**.
+- Configura un lifecycle de R2 para `deliveries/` (por ejemplo, 1 día) que borre huérfanos si el visor nunca se abre. No sustituye al borrado tras lectura.
+- `TRUST_PROXY=true` en Render para que el throttling use la IP real. La subida está limitada a `THROTTLE_DELIVERY_LIMIT` (10 por minuto por defecto).
+- `CORS_ORIGINS` debe incluir el origen del visor; `x-delivery-token` ya está en `allowedHeaders` y el visor usa `credentials: omit` (no hay cookies).
+- Fuera de QvaPay el frontend mantiene la descarga directa con blob; este flujo solo se activa cuando existe el SDK de QvaPay.
+
 ## Observabilidad y seguridad
 
 - Logs JSON por línea con `requestId`, nivel, evento y duración. `LOG_LEVEL` controla el detalle.
 - Nunca se registran cuerpos, `Authorization`, `x-qvapay-signature`, JWT, `contactWhatsapp`, `PaidBy`, `transaction_uuid`, IPs ni data URIs.
-- CORS solo con orígenes configurados; cabeceras permitidas `Content-Type`, `Authorization`, `Idempotency-Key`; expuestas `x-request-id` y `Retry-After`.
-- Body limit explícito de 5 MiB y `rawBody: true` para verificar la firma del webhook.
-- Throttling global y por endpoint (`create`, `verify`, `publish`); health y webhook quedan exentos.
+- CORS solo con orígenes configurados; cabeceras permitidas `Content-Type`, `Authorization`, `Idempotency-Key`, `x-delivery-token`; expuestas `x-request-id` y `Retry-After`.
+- Body limit explícito de 5 MiB y `rawBody: true` para verificar la firma del webhook. El parser `application/octet-stream` solo se usa en entregas.
+- Throttling global y por endpoint (`create`, `verify`, `publish`, `delivery`); health y webhook quedan exentos.
+- Las entregas no guardan plaintext, clave, IV, token ni nombre de archivo en logs. El token solo se compara con `timingSafeEqual` y nunca se persiste.
 - El permiso de catálogo se consume una sola vez: el mismo `jti` + mismo catálogo devuelve el mismo enlace; otro catálogo devuelve `409 PERMISSION_ALREADY_USED`.
 - Los adaptadores en memoria y el fake de QvaPay solo existen en desarrollo/test; nunca se registran en producción.
 
@@ -231,6 +258,6 @@ El bucket es privado y el backend solo usa **R2 Standard dentro del free tier**:
 
 ## Estado del proyecto
 
-Fases backend 1, 3 y 5 implementadas: configuración, errores/logging, health, productos, pagos con QvaPay, permisos, catálogos y operación del free tier de R2. El frontend React vive en otro repositorio y es dueño de la calculadora, los PDF/QR, los datos locales y `sessionStorage`.
+Fases backend 1, 3 y 5 implementadas: configuración, errores/logging, health, productos, pagos con QvaPay, permisos, catálogos, entregas efímeras cifradas y operación del free tier de R2. El frontend React vive en otro repositorio y es dueño de la calculadora, los PDF/QR, el cifrado AES-GCM, el visor de descargas, los datos locales y `sessionStorage`.
 
 Documentación interactiva de la API: `GET /api/docs` con `SWAGGER_ENABLED=true`.

@@ -33,7 +33,7 @@ describe('PermissionService', () => {
     productId: 'calculator',
     amountCents: 19,
     currency: 'USD',
-    grants: [{ type: 'calculator:session', ttlMinutes: 60 }],
+    grants: [{ type: 'calculator:session', ttlMinutes: 35 }],
     status: 'paid',
     createdAt: '2026-01-01T00:00:00.000Z',
     invoiceExpiresAt: '2026-01-01T00:15:00.000Z',
@@ -67,14 +67,14 @@ describe('PermissionService', () => {
     jest.useRealTimers();
   });
 
-  it('issues a calculator grant valid for 60 minutes from paidAt', () => {
+  it('issues a calculator grant valid for 35 minutes from paidAt', () => {
     const { service } = makeService();
     const { token, grants } = service.issue(
       baseOrder,
       new Date('2026-01-01T00:00:00.000Z'),
     );
 
-    expect(grants[0].expiresAt).toBe('2026-01-01T01:00:00.000Z');
+    expect(grants[0].expiresAt).toBe('2026-01-01T00:35:00.000Z');
     expect(service.verify(token).jti).toBe(baseOrder.orderId);
     expect(service.verify(token).aud).toBe('qvatools-permission');
   });

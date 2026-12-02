@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import request from 'supertest';
 import { AppError } from '../src/common/errors/app-error';
+import { PermissionService } from '../src/modules/payments/permission.service';
 import { createTestApp, TestApp } from './test-app';
 
 interface CreateBody {
@@ -19,6 +20,10 @@ interface ApiBody {
   message?: string;
   statusCode?: number;
   permission?: string;
+  productId?: string;
+  grants?: Array<{ type: string }>;
+  remaining?: number;
+  grantType?: string;
   duplicate?: boolean;
   ignored?: boolean;
   requestId?: string;
@@ -60,6 +65,33 @@ describe('Payments (e2e)', () => {
   const createOrder = async () =>
     (await create().expect(201)).body as CreateBody;
 
+  const paidPermission = async (productId = 'quote') => {
+    const created = (await create(productId).expect(201)).body as CreateBody;
+    testApp.qvapay.setNextTransaction({
+      uuid: created.transactionUuid,
+      remoteId: created.orderId,
+      amount: created.amount,
+      status: 'paid',
+    });
+    const verified = await request(testApp.app.getHttpServer())
+      .post('/api/payments/verify')
+      .send({
+        orderId: created.orderId,
+        transactionUuid: created.transactionUuid,
+      })
+      .expect(201);
+    return (verified.body as ApiBody).permission as string;
+  };
+
+  const consume = (
+    permission: string,
+    requestId: string,
+    grantType = 'quotes',
+  ) =>
+    request(testApp.app.getHttpServer())
+      .post('/api/payments/consume')
+      .send({ permission, grantType, requestId });
+
   it('create → verify paid → permission', async () => {
     const created = await createOrder();
     testApp.qvapay.setNextTransaction({
@@ -80,6 +112,96 @@ describe('Payments (e2e)', () => {
 
     expect(body.permission).toMatch(/^eyJ/);
     expect(body.status).toBe('paid');
+  });
+
+  it('validates a permission and returns only server-verified grants', async () => {
+    const created = (await create('quote').expect(201)).body as CreateBody;
+    testApp.qvapay.setNextTransaction({
+      uuid: created.transactionUuid,
+      remoteId: created.orderId,
+      amount: created.amount,
+      status: 'paid',
+    });
+    const verified = await request(testApp.app.getHttpServer())
+      .post('/api/payments/verify')
+      .send({
+        orderId: created.orderId,
+        transactionUuid: created.transactionUuid,
+      })
+      .expect(201);
+    const token = (verified.body as ApiBody).permission;
+
+    const response = await request(testApp.app.getHttpServer())
+      .post('/api/payments/permission')
+      .send({ permission: token })
+      .expect(200);
+    const body = response.body as ApiBody;
+
+    expect(body.orderId).toBe(created.orderId);
+    expect(body.productId).toBe('quote');
+    expect(body.grants?.[0].type).toBe('quotes');
+    expect(JSON.stringify(body)).not.toContain('app-secret');
+  });
+
+  it('rejects an injected permission token', async () => {
+    const res = await request(testApp.app.getHttpServer())
+      .post('/api/payments/permission')
+      .send({ permission: 'token-inventado' })
+      .expect(401);
+    expect((res.body as ApiBody).code).toBe('PERMISSION_INVALID');
+  });
+
+  it('consumes quote downloads once and rejects a second purchase run', async () => {
+    const permission = await paidPermission('quote');
+    const firstId = '11111111-1111-4111-8111-111111111111';
+    const secondId = '22222222-2222-4222-8222-222222222222';
+
+    const first = await consume(permission, firstId).expect(200);
+    expect(first.body).toMatchObject({ consumed: true, remaining: 0 });
+
+    const duplicate = await consume(permission, firstId).expect(200);
+    expect((duplicate.body as ApiBody).remaining).toBe(0);
+
+    const exhausted = await consume(permission, secondId).expect(409);
+    expect((exhausted.body as ApiBody).code).toBe('GRANT_EXHAUSTED');
+  });
+
+  it('rejects an injected permission and a grant of another type', async () => {
+    const injected = await consume(
+      'token-inventado',
+      '33333333-3333-4333-8333-333333333333',
+    ).expect(401);
+    expect((injected.body as ApiBody).code).toBe('PERMISSION_INVALID');
+
+    const permission = await paidPermission('calculator');
+    const wrong = await consume(
+      permission,
+      '44444444-4444-4444-8444-444444444444',
+    ).expect(401);
+    expect(wrong.body).toMatchObject({
+      code: 'PERMISSION_REQUIRED',
+    });
+  });
+
+  it('does not consume an expired quote grant', async () => {
+    jest.spyOn(PermissionService.prototype, 'verify').mockReturnValue({
+      sub: 'order-1',
+      jti: 'order-1',
+      productId: 'quote',
+      grants: [
+        { type: 'quotes', expiresAt: '2020-01-01T00:00:00.000Z', quantity: 1 },
+      ],
+      iat: 0,
+      exp: 0,
+      iss: 'qvatools',
+      aud: 'qvatools-permission',
+    });
+
+    const res = await consume(
+      'token-caducado',
+      '55555555-5555-4555-8555-555555555555',
+    ).expect(410);
+    expect((res.body as ApiBody).code).toBe('PERMISSION_EXPIRED');
   });
 
   it('ignores an amount sent by the client', async () => {

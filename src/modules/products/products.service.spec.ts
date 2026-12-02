@@ -41,7 +41,7 @@ describe('ProductsService', () => {
 
     expect(pack.grants).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ type: 'calculator:session', ttlMinutes: 60 }),
+        expect.objectContaining({ type: 'calculator:session', ttlMinutes: 35 }),
         expect.objectContaining({
           type: 'quotes',
           quantity: 5,
@@ -55,6 +55,13 @@ describe('ProductsService', () => {
         }),
       ]),
     );
+  });
+
+  it('describe la calculadora como sesión de 35 minutos', () => {
+    const p = service.getById('calculator');
+    expect(p.name).toBe('Calculadora (35 min)');
+    expect(p.description).toBe('Desbloquea la calculadora durante 35 minutos.');
+    expect(p.grants[0]?.ttlMinutes).toBe(35);
   });
 
   it('throws PRODUCT_NOT_FOUND for an unknown id', () => {

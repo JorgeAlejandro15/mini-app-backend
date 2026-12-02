@@ -54,6 +54,10 @@ export interface EnvironmentVariables {
   THROTTLE_CREATE_LIMIT: number;
   THROTTLE_VERIFY_LIMIT: number;
   THROTTLE_PUBLISH_LIMIT: number;
+  THROTTLE_DELIVERY_LIMIT: number;
+  DELIVERY_TTL_SECONDS: number;
+  DELIVERY_MAX_BYTES: number;
+  DELIVERY_STORAGE_QUOTA_BYTES: number;
   SWAGGER_ENABLED: boolean;
   LOG_LEVEL: 'debug' | 'info' | 'warn' | 'error';
 }
@@ -84,7 +88,7 @@ const DEFAULTS: Partial<EnvironmentVariables> = {
   PRICE_QUOTE_CENTS: 15,
   PRICE_QUOTE_PACK_5_CENTS: 49,
   PRICE_ENTREPRENEUR_PACK_CENTS: 149,
-  PERMISSION_CALCULATOR_TTL_MINUTES: 60,
+  PERMISSION_CALCULATOR_TTL_MINUTES: 35,
   PERMISSION_QUOTES_TTL_MINUTES: 1440,
   PERMISSION_CATALOG_TTL_MINUTES: 10080,
   REDIS_KEY_PREFIX: 'qv',
@@ -99,6 +103,10 @@ const DEFAULTS: Partial<EnvironmentVariables> = {
   THROTTLE_CREATE_LIMIT: 10,
   THROTTLE_VERIFY_LIMIT: 30,
   THROTTLE_PUBLISH_LIMIT: 5,
+  THROTTLE_DELIVERY_LIMIT: 10,
+  DELIVERY_TTL_SECONDS: 600,
+  DELIVERY_MAX_BYTES: 5 * 1024 * 1024,
+  DELIVERY_STORAGE_QUOTA_BYTES: 500_000_000,
   SWAGGER_ENABLED: true,
   LOG_LEVEL: 'info',
 };
@@ -189,7 +197,7 @@ class EnvSchema implements EnvironmentVariables {
   @Min(1)
   PRICE_ENTREPRENEUR_PACK_CENTS!: number;
 
-  @Transform(numberWithDefault(60))
+  @Transform(numberWithDefault(35))
   @IsInt()
   @Min(5)
   @Max(1440)
@@ -308,6 +316,30 @@ class EnvSchema implements EnvironmentVariables {
   @Min(1)
   THROTTLE_PUBLISH_LIMIT!: number;
 
+  @Transform(numberWithDefault(10))
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  THROTTLE_DELIVERY_LIMIT!: number;
+
+  @Transform(numberWithDefault(600))
+  @IsInt()
+  @Min(60)
+  @Max(3600)
+  DELIVERY_TTL_SECONDS!: number;
+
+  @Transform(numberWithDefault(5 * 1024 * 1024))
+  @IsInt()
+  @Min(65_536)
+  @Max(5 * 1024 * 1024)
+  DELIVERY_MAX_BYTES!: number;
+
+  @Transform(numberWithDefault(500_000_000))
+  @IsInt()
+  @Min(10_000_000)
+  @Max(2_000_000_000)
+  DELIVERY_STORAGE_QUOTA_BYTES!: number;
+
   @Transform(booleanWithDefault(true))
   @IsBoolean()
   SWAGGER_ENABLED!: boolean;
@@ -320,7 +352,16 @@ class EnvSchema implements EnvironmentVariables {
 export function validateEnv(
   config: Record<string, unknown>,
 ): EnvironmentVariables {
-  const env = plainToInstance(EnvSchema, { ...DEFAULTS, ...config });
+  // dotenv loads `VAR=` as an empty string. class-validator's @IsOptional()
+  // only skips null/undefined, so empty optional vars would still be checked
+  // against @Matches/@IsNotEmpty. Treat them as absent instead.
+  const provided = Object.fromEntries(
+    Object.entries(config).map(([key, value]) => [
+      key,
+      value === '' ? undefined : value,
+    ]),
+  );
+  const env = plainToInstance(EnvSchema, { ...DEFAULTS, ...provided });
   const errors = validateSync(env, {
     whitelist: false,
     forbidUnknownValues: true,

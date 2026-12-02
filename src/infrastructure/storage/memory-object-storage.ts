@@ -46,12 +46,15 @@ export class MemoryObjectStorage implements ObjectStorage {
     return Promise.resolve();
   }
 
-  usage(): Promise<StorageUsage> {
+  usage(prefix?: string): Promise<StorageUsage> {
     let bytes = 0;
-    for (const entry of this.objects.values()) {
+    let objectCount = 0;
+    for (const [key, entry] of this.objects.entries()) {
+      if (prefix !== undefined && !key.startsWith(prefix)) continue;
       bytes += entry.body.byteLength;
+      objectCount += 1;
     }
-    return Promise.resolve({ objectCount: this.objects.size, bytes });
+    return Promise.resolve({ objectCount, bytes });
   }
 
   ping(): Promise<void> {

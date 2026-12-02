@@ -18,7 +18,7 @@ export interface ObjectStorage {
   ): Promise<void>;
   get(key: string): Promise<StoredObject | null>;
   delete(key: string): Promise<void>;
-  usage(): Promise<StorageUsage>;
+  usage(prefix?: string): Promise<StorageUsage>;
   ping(): Promise<void>;
   close(): Promise<void>;
 }

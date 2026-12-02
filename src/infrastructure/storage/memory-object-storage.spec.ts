@@ -31,4 +31,24 @@ describe('MemoryObjectStorage', () => {
     await store.delete('a');
     await expect(store.usage()).resolves.toEqual({ objectCount: 1, bytes: 50 });
   });
+
+  it('mide solo las claves de un prefijo cuando se indica', async () => {
+    const store = new MemoryObjectStorage();
+    await store.put(
+      'deliveries/a',
+      Buffer.alloc(10),
+      'application/octet-stream',
+    );
+    await store.put(
+      'deliveries/b',
+      Buffer.alloc(20),
+      'application/octet-stream',
+    );
+    await store.put('catalogs/c.json', Buffer.alloc(30), 'application/json');
+
+    await expect(store.usage('deliveries/')).resolves.toEqual({
+      objectCount: 2,
+      bytes: 30,
+    });
+  });
 });
