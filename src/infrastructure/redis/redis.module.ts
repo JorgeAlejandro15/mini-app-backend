@@ -15,6 +15,17 @@ import type { KeyValueStore } from './key-value-store.port';
 import { MemoryKeyValueStore } from './memory-key-value-store';
 import { RedisKeyValueStore } from './redis-key-value-store';
 import type { RedisClient } from './redis-key-value-store';
+import { REDIS_AVAILABILITY } from './redis-availability.port';
+import { RedisAvailabilityService } from './redis-availability.service';
+import { REDIS_CAPACITY } from './redis-capacity.port';
+import { RedisCapacityService } from './redis-capacity.service';
+import { UPSTASH_STATS } from './upstash-stats.port';
+import { UpstashStatsClient } from './upstash-stats.client';
+
+type RedisClientWithEvents = RedisClient & {
+  connect: () => Promise<unknown>;
+  on: (event: string, listener: (...args: unknown[]) => void) => void;
+};
 
 @Injectable()
 class RedisLifecycle implements OnApplicationShutdown {
@@ -42,7 +53,43 @@ class RedisLifecycle implements OnApplicationShutdown {
             enableOfflineQueue: false,
             maxRetriesPerRequest: 2,
             lazyConnect: true,
-          }) as unknown as RedisClient & { connect: () => Promise<unknown> };
+            connectTimeout: 3000,
+            commandTimeout:
+              config.value.redis.availability.commandTimeoutMs,
+            retryStrategy: (times: number) =>
+              Math.min(times * 100, 2000) + Math.floor(Math.random() * 100),
+          }) as unknown as RedisClientWithEvents;
+
+          client.on('ready', () => {
+            logger.event('info', 'redis.connection', { state: 'ready' }, 'REDIS');
+          });
+          client.on('close', () => {
+            logger.event('warn', 'redis.connection', { state: 'close' }, 'REDIS');
+          });
+          client.on('reconnecting', (delay: unknown) => {
+            logger.event(
+              'warn',
+              'redis.connection',
+              {
+                state: 'reconnecting',
+                delayMs: typeof delay === 'number' ? delay : undefined,
+              },
+              'REDIS',
+            );
+          });
+          client.on('error', (error: unknown) => {
+            logger.event(
+              'error',
+              'redis.connection',
+              {
+                state: 'error',
+                errorName:
+                  error instanceof Error ? error.name : 'UnknownError',
+              },
+              'REDIS',
+            );
+          });
+
           const store = new RedisKeyValueStore(client, settings.keyPrefix);
           void store.connect().catch((error: unknown) => {
             logger.event('error', 'redis.command.failure', {
@@ -64,8 +111,11 @@ class RedisLifecycle implements OnApplicationShutdown {
         return new MemoryKeyValueStore(clock);
       },
     },
+    { provide: UPSTASH_STATS, useClass: UpstashStatsClient },
+    { provide: REDIS_AVAILABILITY, useClass: RedisAvailabilityService },
+    { provide: REDIS_CAPACITY, useClass: RedisCapacityService },
     RedisLifecycle,
   ],
-  exports: [KEY_VALUE_STORE],
+  exports: [KEY_VALUE_STORE, REDIS_AVAILABILITY, REDIS_CAPACITY],
 })
 export class RedisModule {}
