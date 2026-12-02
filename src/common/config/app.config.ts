@@ -30,7 +30,29 @@ export interface AppConfig {
     quotePack5: number;
     entrepreneurPack: number;
   };
-  redis: { url?: string; keyPrefix: string };
+  redis: {
+    url?: string;
+    keyPrefix: string;
+    quota: {
+      enabled: boolean;
+      email?: string;
+      apiKey?: string;
+      databaseId?: string;
+      apiBaseUrl: string;
+      freeTierCommands: number;
+      safetyMarginCommands: number;
+      warningPercent: number;
+      orderCommandReserve: number;
+      statsCacheSeconds: number;
+    };
+    availability: {
+      commandTimeoutMs: number;
+      retryAttempts: number;
+      retryBackoffMs: number;
+      circuitFailures: number;
+      circuitCooldownSeconds: number;
+    };
+  };
   storage: {
     driver: 'auto' | 'memory' | 'r2';
     accountId?: string;
@@ -128,6 +150,30 @@ export function loadConfiguration(
     redis: {
       url: get<string>('REDIS_URL'),
       keyPrefix: get<string>('REDIS_KEY_PREFIX') ?? 'qv',
+      quota: {
+        enabled: Boolean(
+          get<string>('UPSTASH_EMAIL') &&
+            get<string>('UPSTASH_API_KEY') &&
+            get<string>('UPSTASH_DATABASE_ID'),
+        ),
+        email: get<string>('UPSTASH_EMAIL'),
+        apiKey: get<string>('UPSTASH_API_KEY'),
+        databaseId: get<string>('UPSTASH_DATABASE_ID'),
+        apiBaseUrl:
+          get<string>('UPSTASH_API_BASE_URL') ?? 'https://api.upstash.com/v2',
+        freeTierCommands: number('REDIS_FREE_TIER_COMMANDS', 500_000),
+        safetyMarginCommands: number('REDIS_COMMAND_SAFETY_MARGIN', 50_000),
+        warningPercent: number('REDIS_COMMAND_WARNING_PERCENT', 85),
+        orderCommandReserve: number('REDIS_ORDER_COMMAND_RESERVE', 60),
+        statsCacheSeconds: number('REDIS_STATS_CACHE_SECONDS', 60),
+      },
+      availability: {
+        commandTimeoutMs: number('REDIS_COMMAND_TIMEOUT_MS', 1500),
+        retryAttempts: number('REDIS_RETRY_ATTEMPTS', 2),
+        retryBackoffMs: number('REDIS_RETRY_BACKOFF_MS', 150),
+        circuitFailures: number('REDIS_CIRCUIT_FAILURES', 3),
+        circuitCooldownSeconds: number('REDIS_CIRCUIT_COOLDOWN_SECONDS', 15),
+      },
     },
     storage: {
       driver:

@@ -37,6 +37,20 @@ export interface EnvironmentVariables {
   PERMISSION_CATALOG_TTL_MINUTES: number;
   REDIS_URL?: string;
   REDIS_KEY_PREFIX: string;
+  UPSTASH_EMAIL?: string;
+  UPSTASH_API_KEY?: string;
+  UPSTASH_DATABASE_ID?: string;
+  UPSTASH_API_BASE_URL: string;
+  REDIS_FREE_TIER_COMMANDS: number;
+  REDIS_COMMAND_SAFETY_MARGIN: number;
+  REDIS_COMMAND_WARNING_PERCENT: number;
+  REDIS_ORDER_COMMAND_RESERVE: number;
+  REDIS_STATS_CACHE_SECONDS: number;
+  REDIS_COMMAND_TIMEOUT_MS: number;
+  REDIS_RETRY_ATTEMPTS: number;
+  REDIS_RETRY_BACKOFF_MS: number;
+  REDIS_CIRCUIT_FAILURES: number;
+  REDIS_CIRCUIT_COOLDOWN_SECONDS: number;
   R2_ACCOUNT_ID?: string;
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
@@ -92,6 +106,17 @@ const DEFAULTS: Partial<EnvironmentVariables> = {
   PERMISSION_QUOTES_TTL_MINUTES: 1440,
   PERMISSION_CATALOG_TTL_MINUTES: 10080,
   REDIS_KEY_PREFIX: 'qv',
+  UPSTASH_API_BASE_URL: 'https://api.upstash.com/v2',
+  REDIS_FREE_TIER_COMMANDS: 500_000,
+  REDIS_COMMAND_SAFETY_MARGIN: 50_000,
+  REDIS_COMMAND_WARNING_PERCENT: 85,
+  REDIS_ORDER_COMMAND_RESERVE: 60,
+  REDIS_STATS_CACHE_SECONDS: 60,
+  REDIS_COMMAND_TIMEOUT_MS: 1500,
+  REDIS_RETRY_ATTEMPTS: 2,
+  REDIS_RETRY_BACKOFF_MS: 150,
+  REDIS_CIRCUIT_FAILURES: 3,
+  REDIS_CIRCUIT_COOLDOWN_SECONDS: 15,
   CATALOG_STORAGE_DRIVER: 'auto',
   R2_FREE_TIER_STORAGE_BYTES: 10_000_000_000,
   R2_STORAGE_SAFETY_MARGIN_BYTES: 1_000_000_000,
@@ -224,6 +249,88 @@ class EnvSchema implements EnvironmentVariables {
   @MinLength(1)
   @MaxLength(32)
   REDIS_KEY_PREFIX!: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  UPSTASH_EMAIL?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  UPSTASH_API_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  UPSTASH_DATABASE_ID?: string;
+
+  @Transform(
+    ({ value }: { value: unknown }) =>
+      value ?? 'https://api.upstash.com/v2',
+  )
+  @Matches(/^https:\/\//)
+  UPSTASH_API_BASE_URL!: string;
+
+  @Transform(numberWithDefault(500_000))
+  @IsInt()
+  @Min(1)
+  @Max(500_000)
+  REDIS_FREE_TIER_COMMANDS!: number;
+
+  @Transform(numberWithDefault(50_000))
+  @IsInt()
+  @Min(1_000)
+  @Max(250_000)
+  REDIS_COMMAND_SAFETY_MARGIN!: number;
+
+  @Transform(numberWithDefault(85))
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  REDIS_COMMAND_WARNING_PERCENT!: number;
+
+  @Transform(numberWithDefault(60))
+  @IsInt()
+  @Min(10)
+  @Max(500)
+  REDIS_ORDER_COMMAND_RESERVE!: number;
+
+  @Transform(numberWithDefault(60))
+  @IsInt()
+  @Min(10)
+  @Max(300)
+  REDIS_STATS_CACHE_SECONDS!: number;
+
+  @Transform(numberWithDefault(1500))
+  @IsInt()
+  @Min(500)
+  @Max(5000)
+  REDIS_COMMAND_TIMEOUT_MS!: number;
+
+  @Transform(numberWithDefault(2))
+  @IsInt()
+  @Min(1)
+  @Max(3)
+  REDIS_RETRY_ATTEMPTS!: number;
+
+  @Transform(numberWithDefault(150))
+  @IsInt()
+  @Min(50)
+  @Max(1000)
+  REDIS_RETRY_BACKOFF_MS!: number;
+
+  @Transform(numberWithDefault(3))
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  REDIS_CIRCUIT_FAILURES!: number;
+
+  @Transform(numberWithDefault(15))
+  @IsInt()
+  @Min(5)
+  @Max(120)
+  REDIS_CIRCUIT_COOLDOWN_SECONDS!: number;
 
   @IsOptional()
   @IsString()
@@ -373,6 +480,9 @@ export function validateEnv(
       'QVAPAY_APP_ID',
       'QVAPAY_APP_SECRET',
       'REDIS_URL',
+      'UPSTASH_EMAIL',
+      'UPSTASH_API_KEY',
+      'UPSTASH_DATABASE_ID',
       'R2_ACCOUNT_ID',
       'R2_ACCESS_KEY_ID',
       'R2_SECRET_ACCESS_KEY',
@@ -392,6 +502,21 @@ export function validateEnv(
   if (env.R2_STORAGE_SAFETY_MARGIN_BYTES >= env.R2_FREE_TIER_STORAGE_BYTES) {
     configErrors.push(
       'R2_STORAGE_SAFETY_MARGIN_BYTES: the margin must be lower than R2_FREE_TIER_STORAGE_BYTES',
+    );
+  }
+
+  if (env.REDIS_COMMAND_SAFETY_MARGIN >= env.REDIS_FREE_TIER_COMMANDS) {
+    configErrors.push(
+      'REDIS_COMMAND_SAFETY_MARGIN: the margin must be lower than REDIS_FREE_TIER_COMMANDS',
+    );
+  }
+
+  if (
+    env.REDIS_ORDER_COMMAND_RESERVE >=
+    env.REDIS_FREE_TIER_COMMANDS - env.REDIS_COMMAND_SAFETY_MARGIN
+  ) {
+    configErrors.push(
+      'REDIS_ORDER_COMMAND_RESERVE: the reserve must be lower than the usable commands',
     );
   }
 

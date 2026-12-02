@@ -153,6 +153,64 @@ describe('validateEnv', () => {
     ).toThrow(/DELIVERY_MAX_BYTES/);
   });
 
+  it('aplica el presupuesto free-tier de Upstash por defecto', () => {
+    const env = validateEnv({
+      NODE_ENV: 'test',
+      PERMISSION_SECRET: 'x'.repeat(32),
+    });
+
+    expect(env.UPSTASH_API_BASE_URL).toBe('https://api.upstash.com/v2');
+    expect(env.REDIS_FREE_TIER_COMMANDS).toBe(500_000);
+    expect(env.REDIS_COMMAND_SAFETY_MARGIN).toBe(50_000);
+    expect(env.REDIS_COMMAND_WARNING_PERCENT).toBe(85);
+    expect(env.REDIS_ORDER_COMMAND_RESERVE).toBe(60);
+    expect(env.REDIS_STATS_CACHE_SECONDS).toBe(60);
+    expect(env.REDIS_COMMAND_TIMEOUT_MS).toBe(1500);
+    expect(env.REDIS_RETRY_ATTEMPTS).toBe(2);
+    expect(env.REDIS_RETRY_BACKOFF_MS).toBe(150);
+    expect(env.REDIS_CIRCUIT_FAILURES).toBe(3);
+    expect(env.REDIS_CIRCUIT_COOLDOWN_SECONDS).toBe(15);
+  });
+
+  it('falla en producción sin credenciales de Upstash', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        QVAPAY_APP_ID: 'app-id',
+        QVAPAY_APP_SECRET: 'app-secret',
+        REDIS_URL: 'rediss://default:secret@example.upstash.io:6379',
+        R2_ACCOUNT_ID: 'account',
+        R2_ACCESS_KEY_ID: 'key',
+        R2_SECRET_ACCESS_KEY: 'secret',
+        R2_BUCKET: 'bucket',
+      }),
+    ).toThrow(/UPSTASH_EMAIL|UPSTASH_API_KEY|UPSTASH_DATABASE_ID/);
+  });
+
+  it('rechaza un margen de comandos que no deja presupuesto usable', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        REDIS_FREE_TIER_COMMANDS: '1001',
+        REDIS_COMMAND_SAFETY_MARGIN: '1001',
+      }),
+    ).toThrow(/REDIS_COMMAND_SAFETY_MARGIN/);
+  });
+
+  it('rechaza una reserva mayor o igual al presupuesto usable', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        PERMISSION_SECRET: 'x'.repeat(32),
+        REDIS_FREE_TIER_COMMANDS: '1001',
+        REDIS_COMMAND_SAFETY_MARGIN: '1000',
+        REDIS_ORDER_COMMAND_RESERVE: '10',
+      }),
+    ).toThrow(/REDIS_ORDER_COMMAND_RESERVE/);
+  });
+
   it('rechaza una cuota de entregas demasiado pequeña', () => {
     expect(() =>
       validateEnv({

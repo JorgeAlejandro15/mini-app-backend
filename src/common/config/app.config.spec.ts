@@ -20,6 +20,28 @@ describe('loadConfiguration', () => {
     expect(config.qvapay.configured).toBe(true);
     expect(config.prices.catalog30d).toBe(99);
     expect(config.storage.driver).toBe('auto');
+    expect(config.redis.quota.freeTierCommands).toBe(500_000);
+    expect(config.redis.quota.safetyMarginCommands).toBe(50_000);
+    expect(config.redis.quota.orderCommandReserve).toBe(60);
+    expect(config.redis.availability.retryAttempts).toBe(2);
+  });
+
+  it('enables the Upstash gate only when all credentials are present', () => {
+    const disabled = loadConfiguration({
+      NODE_ENV: 'test',
+      PERMISSION_SECRET: 'x'.repeat(32),
+    });
+    expect(disabled.redis.quota.enabled).toBe(false);
+
+    const enabled = loadConfiguration({
+      NODE_ENV: 'test',
+      PERMISSION_SECRET: 'x'.repeat(32),
+      UPSTASH_EMAIL: 'dev@example.com',
+      UPSTASH_API_KEY: 'read-only-key',
+      UPSTASH_DATABASE_ID: 'db-1',
+    });
+    expect(enabled.redis.quota.enabled).toBe(true);
+    expect(enabled.redis.quota.databaseId).toBe('db-1');
   });
 
   it('coerces raw process.env strings into typed values', () => {
