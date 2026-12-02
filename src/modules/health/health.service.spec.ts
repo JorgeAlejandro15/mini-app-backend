@@ -9,6 +9,11 @@ import type {
   StorageCapacity,
   StorageCapacityPort,
 } from '../../infrastructure/storage/storage-capacity.port';
+import type {
+  RedisCapacity,
+  RedisCapacityPort,
+} from '../../infrastructure/redis/redis-capacity.port';
+import type { RedisAvailability } from '../../infrastructure/redis/redis-availability.port';
 import { HealthService } from './health.service';
 
 const baseCapacity: StorageCapacity = {
@@ -29,6 +34,27 @@ class FakeCapacity implements StorageCapacityPort {
   readonly inspect = jest.fn(() => Promise.resolve(this.next));
 }
 
+const baseRedisCapacity: RedisCapacity = {
+  status: 'ok',
+  usedCommands: 100,
+  limitCommands: 500_000,
+  marginCommands: 50_000,
+  usableCommands: 450_000,
+  remainingCommands: 449_900,
+  reserveCommands: 60,
+  warningPercent: 85,
+  bandwidthBytes: 1_000,
+  storageBytes: 2_000,
+  checkedAt: '2026-01-01T00:00:00.000Z',
+};
+
+class FakeRedisCapacity implements RedisCapacityPort {
+  enabled = false;
+  next: RedisCapacity = baseRedisCapacity;
+  readonly assertCanRun = jest.fn(() => Promise.resolve(this.next));
+  readonly inspect = jest.fn(() => Promise.resolve(this.next));
+}
+
 describe('HealthService', () => {
   const setup = () => {
     const clock: Clock = new SystemClock();
@@ -45,15 +71,37 @@ describe('HealthService', () => {
         QVAPAY_APP_SECRET: 'app-secret',
       }),
     } as AppConfigService;
+    const redisCapacity = new FakeRedisCapacity();
+    const redisAvailabilityMock = {
+      canAttempt: jest.fn().mockReturnValue(true),
+      run: jest.fn(),
+      markFailure: jest.fn(),
+      markSuccess: jest.fn(),
+      isOpen: jest.fn().mockReturnValue(false),
+      isTransient: jest.fn().mockReturnValue(true),
+    };
+    const redisAvailability =
+      redisAvailabilityMock as unknown as RedisAvailability;
     const service = new HealthService(
       config,
       clock,
       store,
       storage,
       capacity,
+      redisCapacity,
+      redisAvailability,
       logger,
     );
-    return { capacity, config, event, service, storage, store };
+    return {
+      capacity,
+      config,
+      event,
+      redisAvailability: redisAvailabilityMock,
+      redisCapacity,
+      service,
+      storage,
+      store,
+    };
   };
 
   it('reporta redis, storage y capacidad ok con drivers en memoria', async () => {
@@ -185,5 +233,94 @@ describe('HealthService', () => {
     expect(serialized).not.toContain('endpoint');
     expect(serialized).not.toContain('accessKey');
     expect(serialized).not.toContain('secret');
+  });
+
+  it('omite la capacidad de Redis cuando el gate está desactivado', async () => {
+    const { service } = setup();
+
+    const health = await service.check();
+
+    expect(health.checks.redis.capacity).toBeUndefined();
+    expect(health.checks.redis.status).toBe('ok');
+  });
+
+  it('incluye la capacidad de Redis cuando el gate está activo', async () => {
+    const { redisCapacity, service } = setup();
+    redisCapacity.enabled = true;
+
+    const health = await service.check();
+
+    expect(health.checks.redis.capacity).toMatchObject({
+      status: 'ok',
+      usedCommands: 100,
+      usableCommands: 450_000,
+    });
+    expect(health.checks.redis.status).toBe('ok');
+    expect(health.status).toBe('ok');
+  });
+
+  it('warning de Redis es visible pero no degrada', async () => {
+    const { redisCapacity, service } = setup();
+    redisCapacity.enabled = true;
+    redisCapacity.next = {
+      ...baseRedisCapacity,
+      status: 'warning',
+      usedCommands: 400_000,
+    };
+
+    const health = await service.check();
+
+    expect(health.checks.redis.capacity?.status).toBe('warning');
+    expect(health.checks.redis.status).toBe('ok');
+    expect(health.status).toBe('ok');
+  });
+
+  it('blocked de Redis degrada redis y la app', async () => {
+    const { redisCapacity, service } = setup();
+    redisCapacity.enabled = true;
+    redisCapacity.next = {
+      ...baseRedisCapacity,
+      status: 'blocked',
+      usedCommands: 449_950,
+      remainingCommands: 50,
+    };
+
+    const health = await service.check();
+
+    expect(health.checks.redis.capacity?.status).toBe('blocked');
+    expect(health.checks.redis.status).toBe('degraded');
+    expect(health.status).toBe('degraded');
+  });
+
+  it('unknown de Redis degrada sin lanzar y no filtra secretos', async () => {
+    const { redisCapacity, service } = setup();
+    redisCapacity.enabled = true;
+    redisCapacity.inspect.mockRejectedValue(new Error('upstash down'));
+
+    const health = await service.check();
+
+    expect(health.checks.redis.capacity).toMatchObject({
+      status: 'unknown',
+      usedCommands: null,
+      remainingCommands: null,
+      limitCommands: 500_000,
+      usableCommands: 450_000,
+    });
+    expect(health.checks.redis.status).toBe('degraded');
+    expect(health.status).toBe('degraded');
+    expect(JSON.stringify(health)).not.toContain('upstash down');
+  });
+
+  it('marca éxito o fallo del circuito según el ping de health', async () => {
+    const ok = setup();
+    await ok.service.check();
+    expect(ok.redisAvailability.markSuccess).toHaveBeenCalledTimes(1);
+    expect(ok.redisAvailability.markFailure).not.toHaveBeenCalled();
+
+    const failed = setup();
+    jest.spyOn(failed.store, 'ping').mockRejectedValue(new Error('down'));
+    await failed.service.check();
+    expect(failed.redisAvailability.markFailure).toHaveBeenCalledTimes(1);
+    expect(failed.redisAvailability.markSuccess).not.toHaveBeenCalled();
   });
 });

@@ -10,6 +10,15 @@ import {
   type StorageCapacity,
   type StorageCapacityPort,
 } from '../../infrastructure/storage/storage-capacity.port';
+import {
+  REDIS_CAPACITY,
+  type RedisCapacity,
+  type RedisCapacityPort,
+} from '../../infrastructure/redis/redis-capacity.port';
+import {
+  REDIS_AVAILABILITY,
+  type RedisAvailability,
+} from '../../infrastructure/redis/redis-availability.port';
 import * as ConfigNS from '../../common/config/app-config.service';
 import * as ClockNS from '../../common/clock/clock';
 import { AppLogger } from '../../common/logging/app-logger.service';
@@ -19,7 +28,7 @@ const PING_TIMEOUT_MS = 2000;
 export interface HealthCheck {
   status: 'ok' | 'degraded' | 'not_configured' | 'configured';
   driver?: string;
-  capacity?: StorageCapacity;
+  capacity?: StorageCapacity | RedisCapacity;
 }
 
 export interface HealthResponse {
@@ -41,21 +50,36 @@ export class HealthService {
     @Inject(KEY_VALUE_STORE) private readonly store: KeyValueStore,
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStorage,
     @Inject(STORAGE_CAPACITY) private readonly capacity: StorageCapacityPort,
+    @Inject(REDIS_CAPACITY)
+    private readonly redisCapacity: RedisCapacityPort,
+    @Inject(REDIS_AVAILABILITY)
+    private readonly redisAvailability: RedisAvailability,
     private readonly logger: AppLogger,
   ) {}
 
   async check(): Promise<HealthResponse> {
     const startedAt = Date.now();
-    const [redisOk, storageOk, capacity] = await Promise.all([
+    const [redisOk, storageOk, capacity, redisCapacity] = await Promise.all([
       this.pingWithTimeout(() => this.store.ping()),
       this.pingWithTimeout(() => this.storage.ping()),
       this.inspectCapacity(),
+      this.inspectRedisCapacity(),
     ]);
+
+    if (redisOk) this.redisAvailability.markSuccess();
+    else this.redisAvailability.markFailure();
 
     const capacityDegraded =
       capacity.status === 'blocked' || capacity.status === 'unknown';
+    const redisCapacityDegraded =
+      redisCapacity !== null &&
+      (redisCapacity.status === 'blocked' ||
+        redisCapacity.status === 'unknown');
+    const redisStatus =
+      redisOk && !redisCapacityDegraded ? 'ok' : 'degraded';
     const catalogStorageOk = storageOk && !capacityDegraded;
-    const status = redisOk && catalogStorageOk ? 'ok' : 'degraded';
+    const status =
+      redisStatus === 'ok' && catalogStorageOk ? 'ok' : 'degraded';
     const paymentsStatus = this.config.value.qvapay.configured
       ? 'configured'
       : 'not_configured';
@@ -65,7 +89,9 @@ export class HealthService {
       'health.check',
       {
         status,
-        redisStatus: redisOk ? 'ok' : 'degraded',
+        redisStatus,
+        redisCapacityStatus: redisCapacity?.status ?? 'disabled',
+        redisUsedCommands: redisCapacity?.usedCommands ?? null,
         catalogStorageStatus: catalogStorageOk ? 'ok' : 'degraded',
         capacityStatus: capacity.status,
         usedBytes: capacity.usedBytes,
@@ -81,8 +107,9 @@ export class HealthService {
       uptimeSeconds: Math.floor(process.uptime()),
       checks: {
         redis: {
-          status: redisOk ? 'ok' : 'degraded',
+          status: redisStatus,
           driver: this.redisDriver(),
+          ...(redisCapacity ? { capacity: redisCapacity } : {}),
         },
         catalogStorage: {
           status: catalogStorageOk ? 'ok' : 'degraded',
@@ -108,6 +135,28 @@ export class HealthService {
       settings.bucket
       ? 'r2'
       : 'memory';
+  }
+
+  private async inspectRedisCapacity(): Promise<RedisCapacity | null> {
+    if (!this.redisCapacity.enabled) return null;
+    try {
+      return await this.redisCapacity.inspect();
+    } catch {
+      const quota = this.config.value.redis.quota;
+      return {
+        status: 'unknown',
+        usedCommands: null,
+        limitCommands: quota.freeTierCommands,
+        marginCommands: quota.safetyMarginCommands,
+        usableCommands: quota.freeTierCommands - quota.safetyMarginCommands,
+        remainingCommands: null,
+        reserveCommands: quota.orderCommandReserve,
+        warningPercent: quota.warningPercent,
+        bandwidthBytes: null,
+        storageBytes: null,
+        checkedAt: null,
+      };
+    }
   }
 
   private async inspectCapacity(): Promise<StorageCapacity> {
