@@ -1,4 +1,9 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Clock } from '../../common/clock/clock';
 import { AppConfigService } from '../../common/config/app-config.service';
@@ -10,6 +15,10 @@ import { AppError } from '../../common/errors/app-error';
 import { AppLogger } from '../../common/logging/app-logger.service';
 import { KEY_VALUE_STORE } from '../../infrastructure/redis/key-value-store.port';
 import type { KeyValueStore } from '../../infrastructure/redis/key-value-store.port';
+import {
+  REDIS_AVAILABILITY,
+  type RedisAvailability,
+} from '../../infrastructure/redis/redis-availability.port';
 import { OBJECT_STORAGE } from '../../infrastructure/storage/object-storage.port';
 import type {
   ObjectStorage,
@@ -29,6 +38,8 @@ export class DeliveriesService {
   constructor(
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStorage,
     @Inject(KEY_VALUE_STORE) private readonly store: KeyValueStore,
+    @Inject(REDIS_AVAILABILITY)
+    private readonly availability: RedisAvailability,
     private readonly config: AppConfigService,
     private readonly clock: Clock,
     private readonly logger: AppLogger,
@@ -111,36 +122,60 @@ export class DeliveriesService {
     }
 
     const usedKey = `${USED_KEY_PREFIX}${id}`;
-    try {
-      const claimed = await this.store.setIfAbsent(
-        usedKey,
-        '1',
-        this.config.value.delivery.ttlSeconds,
-      );
-      if (claimed !== null) {
+    const claim = randomUUID();
+    let degraded = false;
+
+    if (this.availability.canAttempt()) {
+      try {
+        const claimed = await this.availability.run(() =>
+          this.store.setIfAbsent(
+            usedKey,
+            claim,
+            this.config.value.delivery.ttlSeconds,
+          ),
+        );
+        if (claimed !== null && claimed !== claim) {
+          this.logger.event(
+            'warn',
+            'delivery.open.failure',
+            { errorCode: 'DELIVERY_EXPIRED' },
+            'DELIVERIES',
+          );
+          throw new AppError('DELIVERY_EXPIRED');
+        }
+      } catch (error) {
+        if (error instanceof AppError) throw error;
+        if (!this.availability.isTransient(error)) {
+          this.logger.event(
+            'error',
+            'delivery.open.failure',
+            {
+              errorName: error instanceof Error ? error.name : 'UnknownError',
+              errorCode: 'SERVICE_UNAVAILABLE',
+            },
+            'DELIVERIES',
+          );
+          throw new AppError('SERVICE_UNAVAILABLE', {
+            message:
+              'No pudimos validar el enlace de descarga. Inténtalo de nuevo.',
+          });
+        }
+        degraded = true;
         this.logger.event(
           'warn',
-          'delivery.open.failure',
-          { errorCode: 'DELIVERY_EXPIRED' },
+          'delivery.open.degraded',
+          { reason: 'redis_unavailable' },
           'DELIVERIES',
         );
-        throw new AppError('DELIVERY_EXPIRED');
       }
-    } catch (error) {
-      if (error instanceof AppError) throw error;
+    } else {
+      degraded = true;
       this.logger.event(
-        'error',
-        'delivery.open.failure',
-        {
-          errorName: error instanceof Error ? error.name : 'UnknownError',
-          errorCode: 'SERVICE_UNAVAILABLE',
-        },
+        'warn',
+        'delivery.open.degraded',
+        { reason: 'circuit_open' },
         'DELIVERIES',
       );
-      throw new AppError('SERVICE_UNAVAILABLE', {
-        message:
-          'No pudimos validar el enlace de descarga. Inténtalo de nuevo.',
-      });
     }
 
     const objectKey = `${DELIVERY_PREFIX}${id}`;
@@ -148,7 +183,7 @@ export class DeliveriesService {
     try {
       stored = await this.storage.get(objectKey);
     } catch (error) {
-      await this.releaseUsed(usedKey);
+      await this.releaseClaim(usedKey, claim);
       this.logger.event(
         'error',
         'delivery.open.failure',
@@ -164,7 +199,7 @@ export class DeliveriesService {
     }
 
     if (!stored) {
-      await this.releaseUsed(usedKey);
+      await this.releaseClaim(usedKey, claim);
       this.logger.event(
         'warn',
         'delivery.open.failure',
@@ -198,6 +233,7 @@ export class DeliveriesService {
       {
         bytes: stored.body.length,
         durationMs: this.clock.now().getTime() - started,
+        degraded,
       },
       'DELIVERIES',
     );
@@ -272,9 +308,9 @@ export class DeliveriesService {
     );
   }
 
-  private async releaseUsed(usedKey: string): Promise<void> {
+  private async releaseClaim(usedKey: string, claim: string): Promise<void> {
     try {
-      await this.store.delete(usedKey);
+      await this.store.deleteIfValue(usedKey, claim);
     } catch {
       this.logger.event(
         'warn',
