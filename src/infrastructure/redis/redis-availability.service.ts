@@ -3,10 +3,7 @@ import { Clock } from '../../common/clock/clock';
 import { AppConfigService } from '../../common/config/app-config.service';
 import { AppLogger } from '../../common/logging/app-logger.service';
 import { isTransientRedisError } from './redis-errors';
-import {
-  RedisAvailability,
-  RedisRunOptions,
-} from './redis-availability.port';
+import { RedisAvailability, RedisRunOptions } from './redis-availability.port';
 
 const defaultWait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -34,9 +31,7 @@ export class RedisAvailabilityService implements RedisAvailability {
 
   canAttempt(): boolean {
     if (this.openedAt === null) return true;
-    return (
-      this.clock.now().getTime() - this.openedAt >= this.circuitCooldownMs
-    );
+    return this.clock.now().getTime() - this.openedAt >= this.circuitCooldownMs;
   }
 
   isOpen(): boolean {

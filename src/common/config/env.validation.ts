@@ -266,8 +266,7 @@ class EnvSchema implements EnvironmentVariables {
   UPSTASH_DATABASE_ID?: string;
 
   @Transform(
-    ({ value }: { value: unknown }) =>
-      value ?? 'https://api.upstash.com/v2',
+    ({ value }: { value: unknown }) => value ?? 'https://api.upstash.com/v2',
   )
   @Matches(/^https:\/\//)
   UPSTASH_API_BASE_URL!: string;

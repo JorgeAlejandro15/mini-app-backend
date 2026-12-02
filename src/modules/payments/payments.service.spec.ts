@@ -277,10 +277,7 @@ describe('PaymentsService', () => {
 
     it('un replay idempotente devuelve la respuesta cacheada aunque el gate esté bloqueado', async () => {
       const { service, redisAssert } = setup();
-      const first = await service.create(
-        { productId: 'calculator' },
-        'idem-1',
-      );
+      const first = await service.create({ productId: 'calculator' }, 'idem-1');
       redisAssert.mockRejectedValueOnce(
         new AppError('REDIS_CAPACITY_EXCEEDED'),
       );
@@ -296,9 +293,11 @@ describe('PaymentsService', () => {
 
     it('mapea un fallo de Redis al adquirir el lock a REDIS_CAPACITY_UNAVAILABLE', async () => {
       const { service, store, qvapay } = setup();
-      jest.spyOn(store, 'acquireLock').mockRejectedValueOnce(
-        Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
-      );
+      jest
+        .spyOn(store, 'acquireLock')
+        .mockRejectedValueOnce(
+          Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+        );
 
       await expect(
         service.create({ productId: 'calculator' }, 'idem-down'),
@@ -311,9 +310,11 @@ describe('PaymentsService', () => {
 
     it('mapea un fallo de Redis al leer la idempotencia a REDIS_CAPACITY_UNAVAILABLE', async () => {
       const { service, store, qvapay } = setup();
-      jest.spyOn(store, 'getIdempotency').mockRejectedValueOnce(
-        Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
-      );
+      jest
+        .spyOn(store, 'getIdempotency')
+        .mockRejectedValueOnce(
+          Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+        );
 
       await expect(
         service.create({ productId: 'calculator' }, 'idem-read-down'),

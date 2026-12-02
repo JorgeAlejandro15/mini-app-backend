@@ -136,7 +136,9 @@ describe('DeliveriesService', () => {
       expect.any(String),
       600,
     );
-    expect(kv.setIfAbsent.mock.calls[0][1]).toMatch(
+    expect(
+      (kv.setIfAbsent.mock.calls[0] as [string, string, number])[1],
+    ).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
   });
@@ -233,7 +235,9 @@ describe('DeliveriesService', () => {
       expect.any(String),
       600,
     );
-    expect(kv.setIfAbsent.mock.calls[0][1]).toMatch(
+    expect(
+      (kv.setIfAbsent.mock.calls[0] as [string, string, number])[1],
+    ).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
     expect(storage.get).toHaveBeenCalledWith(`${DELIVERY_PREFIX}${id}`);
@@ -274,11 +278,8 @@ describe('DeliveriesService', () => {
     storage.get.mockResolvedValue(null);
 
     await expectCode(service.open(id, tokenFor(id)), 'DELIVERY_NOT_FOUND');
-    const claim = kv.setIfAbsent.mock.calls[0][1] as string;
-    expect(kv.deleteIfValue).toHaveBeenCalledWith(
-      `delivery:used:${id}`,
-      claim,
-    );
+    const claim = (kv.setIfAbsent.mock.calls[0] as [string, string, number])[1];
+    expect(kv.deleteIfValue).toHaveBeenCalledWith(`delivery:used:${id}`, claim);
   });
 
   it('libera la marca de uso y responde 503 si R2 falla al leer', async () => {
@@ -287,11 +288,8 @@ describe('DeliveriesService', () => {
     storage.get.mockRejectedValue(new Error('r2 down'));
 
     await expectCode(service.open(id, tokenFor(id)), 'SERVICE_UNAVAILABLE');
-    const claim = kv.setIfAbsent.mock.calls[0][1] as string;
-    expect(kv.deleteIfValue).toHaveBeenCalledWith(
-      `delivery:used:${id}`,
-      claim,
-    );
+    const claim = (kv.setIfAbsent.mock.calls[0] as [string, string, number])[1];
+    expect(kv.deleteIfValue).toHaveBeenCalledWith(`delivery:used:${id}`, claim);
   });
 
   it('responde 503 si Redis no puede reclamar la marca de un solo uso', async () => {
@@ -328,12 +326,14 @@ describe('DeliveriesService', () => {
   it('reconoce su propio claim cuando el reintento devuelve el valor escrito', async () => {
     const { service, storage, kv } = createHarness();
     const id = 'j'.repeat(22);
-    kv.setIfAbsent.mockImplementation(
-      async (_key: string, value: unknown) => value,
+    kv.setIfAbsent.mockImplementation((_key: string, value: unknown) =>
+      Promise.resolve(value),
     );
     storage.get.mockResolvedValue({
       body: Buffer.from('ok'),
-      metadata: { 'expires-at': new Date(NOW.getTime() + 60_000).toISOString() },
+      metadata: {
+        'expires-at': new Date(NOW.getTime() + 60_000).toISOString(),
+      },
     });
 
     await expect(service.open(id, tokenFor(id))).resolves.toEqual({
@@ -359,7 +359,9 @@ describe('DeliveriesService', () => {
     );
     storage.get.mockResolvedValue({
       body: Buffer.from('degradado'),
-      metadata: { 'expires-at': new Date(NOW.getTime() + 60_000).toISOString() },
+      metadata: {
+        'expires-at': new Date(NOW.getTime() + 60_000).toISOString(),
+      },
     });
 
     await expect(service.open(id, tokenFor(id))).resolves.toEqual({
@@ -375,7 +377,9 @@ describe('DeliveriesService', () => {
     (availability.canAttempt as jest.Mock).mockReturnValue(false);
     storage.get.mockResolvedValue({
       body: Buffer.from('circuito'),
-      metadata: { 'expires-at': new Date(NOW.getTime() + 60_000).toISOString() },
+      metadata: {
+        'expires-at': new Date(NOW.getTime() + 60_000).toISOString(),
+      },
     });
 
     await expect(service.open(id, tokenFor(id))).resolves.toEqual({

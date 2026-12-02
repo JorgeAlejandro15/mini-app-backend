@@ -153,8 +153,8 @@ export function loadConfiguration(
       quota: {
         enabled: Boolean(
           get<string>('UPSTASH_EMAIL') &&
-            get<string>('UPSTASH_API_KEY') &&
-            get<string>('UPSTASH_DATABASE_ID'),
+          get<string>('UPSTASH_API_KEY') &&
+          get<string>('UPSTASH_DATABASE_ID'),
         ),
         email: get<string>('UPSTASH_EMAIL'),
         apiKey: get<string>('UPSTASH_API_KEY'),

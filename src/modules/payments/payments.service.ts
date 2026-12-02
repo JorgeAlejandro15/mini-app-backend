@@ -222,9 +222,13 @@ export class PaymentsService {
             lockToken,
           );
         } catch {
-          this.logger.event('warn', 'payment.idempotency.lock_release_failure', {
-            errorCode: 'SERVICE_UNAVAILABLE',
-          });
+          this.logger.event(
+            'warn',
+            'payment.idempotency.lock_release_failure',
+            {
+              errorCode: 'SERVICE_UNAVAILABLE',
+            },
+          );
         }
       }
     }
@@ -244,7 +248,9 @@ export class PaymentsService {
     }
   }
 
-  private async verifyInner(dto: VerifyPaymentDto): Promise<VerifyPaymentResponse> {
+  private async verifyInner(
+    dto: VerifyPaymentDto,
+  ): Promise<VerifyPaymentResponse> {
     const order = await this.store.getOrder(dto.orderId);
     if (!order) throw new AppError('PAYMENT_NOT_FOUND');
     if (order.transactionUuid !== dto.transactionUuid) {
@@ -347,7 +353,9 @@ export class PaymentsService {
     }
   }
 
-  private async consumeInner(dto: ConsumeGrantDto): Promise<ConsumeGrantResponse> {
+  private async consumeInner(
+    dto: ConsumeGrantDto,
+  ): Promise<ConsumeGrantResponse> {
     const payload = this.permissions.verify(dto.permission);
     const grant = payload.grants.find(
       (candidate) => candidate.type === dto.grantType,

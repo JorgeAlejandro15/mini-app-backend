@@ -54,17 +54,26 @@ class RedisLifecycle implements OnApplicationShutdown {
             maxRetriesPerRequest: 2,
             lazyConnect: true,
             connectTimeout: 3000,
-            commandTimeout:
-              config.value.redis.availability.commandTimeoutMs,
+            commandTimeout: config.value.redis.availability.commandTimeoutMs,
             retryStrategy: (times: number) =>
               Math.min(times * 100, 2000) + Math.floor(Math.random() * 100),
           }) as unknown as RedisClientWithEvents;
 
           client.on('ready', () => {
-            logger.event('info', 'redis.connection', { state: 'ready' }, 'REDIS');
+            logger.event(
+              'info',
+              'redis.connection',
+              { state: 'ready' },
+              'REDIS',
+            );
           });
           client.on('close', () => {
-            logger.event('warn', 'redis.connection', { state: 'close' }, 'REDIS');
+            logger.event(
+              'warn',
+              'redis.connection',
+              { state: 'close' },
+              'REDIS',
+            );
           });
           client.on('reconnecting', (delay: unknown) => {
             logger.event(
@@ -83,8 +92,7 @@ class RedisLifecycle implements OnApplicationShutdown {
               'redis.connection',
               {
                 state: 'error',
-                errorName:
-                  error instanceof Error ? error.name : 'UnknownError',
+                errorName: error instanceof Error ? error.name : 'UnknownError',
               },
               'REDIS',
             );

@@ -39,14 +39,15 @@ const setup = (overrides: Record<string, string> = {}, withUpstash = true) => {
   const store = { ping } as unknown as KeyValueStore;
   const fetch = jest.fn();
   const stats: UpstashStatsPort = { fetch };
-  const availability = {
+  const availabilityMock = {
     canAttempt: jest.fn(() => true),
     run: jest.fn(),
     markFailure: jest.fn(),
     markSuccess: jest.fn(),
     isOpen: jest.fn(() => false),
     isTransient: jest.fn(() => true),
-  } as unknown as RedisAvailability;
+  };
+  const availability = availabilityMock as unknown as RedisAvailability;
   const event = jest.fn();
   const logger = { event } as unknown as AppLogger;
   const service = new RedisCapacityService(
@@ -68,7 +69,16 @@ const setup = (overrides: Record<string, string> = {}, withUpstash = true) => {
     checkedAt,
   });
 
-  return { availability, clock, event, fetch, ping, service, usage };
+  return {
+    availability,
+    availabilityMock,
+    clock,
+    event,
+    fetch,
+    ping,
+    service,
+    usage,
+  };
 };
 
 describe('RedisCapacityService', () => {
@@ -85,7 +95,7 @@ describe('RedisCapacityService', () => {
   });
 
   it('reports ok and checks ping plus usage before allowing a sale', async () => {
-    const { service, fetch, ping, availability, usage } = setup();
+    const { service, fetch, ping, availabilityMock, usage } = setup();
     fetch.mockResolvedValue(usage(100));
 
     const capacity = await service.assertCanRun(60);
@@ -98,7 +108,7 @@ describe('RedisCapacityService', () => {
       reserveCommands: 60,
     });
     expect(ping).toHaveBeenCalledTimes(1);
-    expect(availability.markSuccess).toHaveBeenCalledTimes(1);
+    expect(availabilityMock.markSuccess).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -124,7 +134,7 @@ describe('RedisCapacityService', () => {
   });
 
   it('fails closed when the stats API fails and does not open the command circuit', async () => {
-    const { service, fetch, availability } = setup();
+    const { service, fetch, availabilityMock } = setup();
     fetch.mockRejectedValue(new Error('upstash down'));
 
     expect(await service.inspect()).toMatchObject({
@@ -135,7 +145,7 @@ describe('RedisCapacityService', () => {
       code: 'REDIS_CAPACITY_UNAVAILABLE',
       retryAfterSeconds: 300,
     });
-    expect(availability.markFailure).not.toHaveBeenCalled();
+    expect(availabilityMock.markFailure).not.toHaveBeenCalled();
   });
 
   it('uses the positive cache and single-flight for concurrent inspections', async () => {
@@ -196,7 +206,7 @@ describe('RedisCapacityService', () => {
   });
 
   it('fails closed when ping fails and marks the circuit failure', async () => {
-    const { service, fetch, ping, availability } = setup();
+    const { service, fetch, ping, availabilityMock } = setup();
     ping.mockRejectedValue(
       Object.assign(new Error('reset'), { code: 'ECONNRESET' }),
     );
@@ -204,13 +214,13 @@ describe('RedisCapacityService', () => {
     await expect(service.assertCanRun(60)).rejects.toMatchObject({
       code: 'REDIS_CAPACITY_UNAVAILABLE',
     });
-    expect(availability.markFailure).toHaveBeenCalledTimes(1);
+    expect(availabilityMock.markFailure).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('fails fast when the circuit is open', async () => {
-    const { service, fetch, ping, availability } = setup();
-    availability.canAttempt.mockReturnValue(false);
+    const { service, fetch, ping, availabilityMock } = setup();
+    availabilityMock.canAttempt.mockReturnValue(false);
 
     await expect(service.assertCanRun(60)).rejects.toMatchObject({
       code: 'REDIS_CAPACITY_UNAVAILABLE',

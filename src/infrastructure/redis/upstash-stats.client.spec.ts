@@ -97,7 +97,11 @@ describe('UpstashStatsClient', () => {
 
     await expect(client.fetch()).rejects.toThrow(/request failed/);
 
-    const fields = event.mock.calls[0][2] as Record<string, unknown>;
+    const fields = (
+      event.mock.calls as Array<
+        [string, string, Record<string, unknown>, string]
+      >
+    )[0][2];
     expect(fields).toMatchObject({ httpStatus: 401 });
     const serialized = JSON.stringify(fields);
     expect(serialized).not.toContain('read-only-key');

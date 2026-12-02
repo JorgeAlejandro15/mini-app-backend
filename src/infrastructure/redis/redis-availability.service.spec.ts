@@ -50,8 +50,9 @@ describe('RedisAvailabilityService', () => {
 
     expect(operation).toHaveBeenCalledTimes(2);
     expect(wait).toHaveBeenCalledTimes(1);
-    expect(wait.mock.calls[0][0]).toBeGreaterThanOrEqual(150);
-    expect(wait.mock.calls[0][0]).toBeLessThan(250);
+    const [delayMs] = wait.mock.calls[0] as [number];
+    expect(delayMs).toBeGreaterThanOrEqual(150);
+    expect(delayMs).toBeLessThan(250);
   });
 
   it('marks a failure after exhausting the attempts', async () => {
@@ -110,12 +111,33 @@ describe('RedisAvailabilityService', () => {
   });
 
   it.each([
-    ['ECONNREFUSED', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })],
+    [
+      'ECONNREFUSED',
+      Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }),
+    ],
     ['ETIMEDOUT', Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })],
-    ['MaxRetriesPerRequestError', Object.assign(new Error('max retries'), { name: 'MaxRetriesPerRequestError' })],
-    ['command timeout', Object.assign(new Error('Command timed out'), { name: 'Error' })],
-    ['quota reply', Object.assign(new Error('ERR max requests limit exceeded'), { name: 'ReplyError' })],
-    ['OOM reply', Object.assign(new Error('OOM command not allowed'), { name: 'ReplyError' })],
+    [
+      'MaxRetriesPerRequestError',
+      Object.assign(new Error('max retries'), {
+        name: 'MaxRetriesPerRequestError',
+      }),
+    ],
+    [
+      'command timeout',
+      Object.assign(new Error('Command timed out'), { name: 'Error' }),
+    ],
+    [
+      'quota reply',
+      Object.assign(new Error('ERR max requests limit exceeded'), {
+        name: 'ReplyError',
+      }),
+    ],
+    [
+      'OOM reply',
+      Object.assign(new Error('OOM command not allowed'), {
+        name: 'ReplyError',
+      }),
+    ],
   ])('classifies %s as transient', (_name, error) => {
     const { service } = setup();
     expect(service.isTransient(error)).toBe(true);

@@ -25,7 +25,10 @@ describe('RedisKeyValueStore', () => {
 
   it('setIfAbsent uses SET NX GET in one command', async () => {
     const client = {
-      set: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('"first"'),
+      set: jest
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce('"first"'),
       get: jest.fn(),
       del: jest.fn(),
       exists: jest.fn(),

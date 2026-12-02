@@ -7,11 +7,7 @@ import { KEY_VALUE_STORE } from './key-value-store.port';
 import type { KeyValueStore } from './key-value-store.port';
 import { REDIS_AVAILABILITY } from './redis-availability.port';
 import type { RedisAvailability } from './redis-availability.port';
-import { REDIS_CAPACITY } from './redis-capacity.port';
-import type {
-  RedisCapacity,
-  RedisCapacityPort,
-} from './redis-capacity.port';
+import type { RedisCapacity, RedisCapacityPort } from './redis-capacity.port';
 import { UPSTASH_STATS } from './upstash-stats.port';
 import type { UpstashStatsPort } from './upstash-stats.port';
 
@@ -163,8 +159,7 @@ export class RedisCapacityService implements RedisCapacityPort {
   private hasFreshFailure(): boolean {
     return (
       this.failedAt !== null &&
-      this.clock.now().getTime() - this.failedAt <
-        this.statsCacheSeconds * 1000
+      this.clock.now().getTime() - this.failedAt < this.statsCacheSeconds * 1000
     );
   }
 
@@ -255,9 +250,7 @@ export class RedisCapacityService implements RedisCapacityPort {
       marginCommands: this.marginCommands,
       usableCommands: this.usableCommands,
       remainingCommands:
-        last === null
-          ? null
-          : Math.max(0, this.usableCommands - last.commands),
+        last === null ? null : Math.max(0, this.usableCommands - last.commands),
       reserveCommands: this.reserveCommands,
       warningPercent: this.warningPercent,
       bandwidthBytes: last?.bandwidthBytes ?? null,

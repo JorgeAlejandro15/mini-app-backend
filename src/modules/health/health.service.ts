@@ -75,11 +75,9 @@ export class HealthService {
       redisCapacity !== null &&
       (redisCapacity.status === 'blocked' ||
         redisCapacity.status === 'unknown');
-    const redisStatus =
-      redisOk && !redisCapacityDegraded ? 'ok' : 'degraded';
+    const redisStatus = redisOk && !redisCapacityDegraded ? 'ok' : 'degraded';
     const catalogStorageOk = storageOk && !capacityDegraded;
-    const status =
-      redisStatus === 'ok' && catalogStorageOk ? 'ok' : 'degraded';
+    const status = redisStatus === 'ok' && catalogStorageOk ? 'ok' : 'degraded';
     const paymentsStatus = this.config.value.qvapay.configured
       ? 'configured'
       : 'not_configured';
