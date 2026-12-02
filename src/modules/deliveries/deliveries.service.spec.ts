@@ -57,6 +57,7 @@ const createHarness = (overrides: Record<string, unknown> = {}) => {
     set: jest.fn(),
     setIfAbsent: jest.fn().mockResolvedValue(null),
     delete: jest.fn().mockResolvedValue(undefined),
+    deleteIfValue: jest.fn().mockResolvedValue(undefined),
     exists: jest.fn(),
     acquireLock: jest.fn(),
     releaseLock: jest.fn(),

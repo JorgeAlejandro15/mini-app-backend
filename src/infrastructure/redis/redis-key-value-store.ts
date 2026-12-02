@@ -19,7 +19,7 @@ export interface RedisClient {
   quit(): Promise<string>;
 }
 
-const RELEASE_LOCK = `
+const COMPARE_AND_DELETE = `
 if redis.call('get', KEYS[1]) == ARGV[1] then
   return redis.call('del', KEYS[1])
 else
@@ -52,21 +52,28 @@ export class RedisKeyValueStore implements KeyValueStore {
     value: T,
     ttlSeconds: number,
   ): Promise<T | null> {
-    const name = this.name(key);
     const result = await this.client.set(
-      name,
+      this.name(key),
       JSON.stringify(value),
       'PX',
       ttlSeconds * 1000,
       'NX',
+      'GET',
     );
-    if (result === 'OK') return null;
-    const existing = await this.client.get(name);
-    return existing === null ? null : (JSON.parse(existing) as T);
+    return result === null ? null : (JSON.parse(result) as T);
   }
 
   async delete(key: string): Promise<void> {
     await this.client.del(this.name(key));
+  }
+
+  async deleteIfValue(key: string, value: unknown): Promise<void> {
+    await this.client.eval(
+      COMPARE_AND_DELETE,
+      1,
+      this.name(key),
+      JSON.stringify(value),
+    );
   }
 
   async exists(key: string): Promise<boolean> {
@@ -86,7 +93,7 @@ export class RedisKeyValueStore implements KeyValueStore {
   }
 
   async releaseLock(key: string, token: string): Promise<void> {
-    await this.client.eval(RELEASE_LOCK, 1, this.name(key), token);
+    await this.client.eval(COMPARE_AND_DELETE, 1, this.name(key), token);
   }
 
   async ping(): Promise<void> {

@@ -37,6 +37,14 @@ export class MemoryKeyValueStore implements KeyValueStore {
     return Promise.resolve();
   }
 
+  deleteIfValue(key: string, value: unknown): Promise<void> {
+    const entry = this.live(key);
+    if (entry && JSON.stringify(entry.value) === JSON.stringify(value)) {
+      this.store.delete(key);
+    }
+    return Promise.resolve();
+  }
+
   exists(key: string): Promise<boolean> {
     return Promise.resolve(this.live(key) !== undefined);
   }

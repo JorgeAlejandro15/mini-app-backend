@@ -3,6 +3,7 @@ export interface KeyValueStore {
   set<T>(key: string, value: T, ttlSeconds: number): Promise<void>;
   setIfAbsent<T>(key: string, value: T, ttlSeconds: number): Promise<T | null>;
   delete(key: string): Promise<void>;
+  deleteIfValue(key: string, value: unknown): Promise<void>;
   exists(key: string): Promise<boolean>;
   acquireLock(key: string, ttlMs: number): Promise<string | null>;
   releaseLock(key: string, token: string): Promise<void>;

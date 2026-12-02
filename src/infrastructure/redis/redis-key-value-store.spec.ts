@@ -23,10 +23,10 @@ describe('RedisKeyValueStore', () => {
     expect(await store.get('payment:order:1')).toEqual({ a: 1 });
   });
 
-  it('setIfAbsent returns null on insert and the existing value otherwise', async () => {
+  it('setIfAbsent uses SET NX GET in one command', async () => {
     const client = {
-      set: jest.fn().mockResolvedValueOnce('OK').mockResolvedValueOnce(null),
-      get: jest.fn().mockResolvedValue('"first"'),
+      set: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('"first"'),
+      get: jest.fn(),
       del: jest.fn(),
       exists: jest.fn(),
       eval: jest.fn(),
@@ -36,14 +36,39 @@ describe('RedisKeyValueStore', () => {
     const store = new RedisKeyValueStore(client, 'qv');
 
     expect(await store.setIfAbsent('k', 'first', 60)).toBeNull();
-    expect(await store.setIfAbsent('k', 'second', 60)).toBe('first');
     expect(client.set).toHaveBeenNthCalledWith(
-      2,
+      1,
       'qv:k',
-      '"second"',
+      '"first"',
       'PX',
       60000,
       'NX',
+      'GET',
+    );
+
+    expect(await store.setIfAbsent('k', 'second', 60)).toBe('first');
+    expect(client.get).not.toHaveBeenCalled();
+  });
+
+  it('deleteIfValue compares the serialized value before deleting', async () => {
+    const client = {
+      set: jest.fn(),
+      get: jest.fn(),
+      del: jest.fn(),
+      exists: jest.fn(),
+      eval: jest.fn().mockResolvedValue(1),
+      ping: jest.fn(),
+      quit: jest.fn(),
+    };
+    const store = new RedisKeyValueStore(client, 'qv');
+
+    await store.deleteIfValue('delivery:used:1', 'claim-1');
+
+    expect(client.eval).toHaveBeenCalledWith(
+      expect.any(String),
+      1,
+      'qv:delivery:used:1',
+      '"claim-1"',
     );
   });
 

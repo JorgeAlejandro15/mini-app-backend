@@ -30,6 +30,17 @@ describe('MemoryKeyValueStore', () => {
     expect(await store.setIfAbsent('k', 'second', 60)).toBe('first');
   });
 
+  it('deleteIfValue only deletes when the value matches', async () => {
+    const store = new MemoryKeyValueStore(new FakeClock(new Date()));
+
+    await store.set('k', 'first', 60);
+    await store.deleteIfValue('k', 'second');
+    expect(await store.get('k')).toBe('first');
+
+    await store.deleteIfValue('k', 'first');
+    expect(await store.get('k')).toBeNull();
+  });
+
   it('releaseLock only deletes when the token matches', async () => {
     const store = new MemoryKeyValueStore(new FakeClock(new Date()));
     const token = await store.acquireLock('lock', 1000);
