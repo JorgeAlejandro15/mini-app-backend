@@ -130,6 +130,16 @@ export const ERROR_CATALOG = {
     message:
       'No pudimos verificar el espacio de almacenamiento. No se ha realizado ningún cobro ni se ha consumido ningún permiso. Inténtalo de nuevo en unos minutos.',
   },
+  REDIS_CAPACITY_EXCEEDED: {
+    statusCode: 503,
+    message:
+      'El servicio de pagos alcanzó su límite temporal. Inténtalo más tarde.',
+  },
+  REDIS_CAPACITY_UNAVAILABLE: {
+    statusCode: 503,
+    message:
+      'No pudimos comprobar la disponibilidad del servicio de pagos. Inténtalo en unos minutos.',
+  },
   INTERNAL_ERROR: {
     statusCode: 500,
     message:
