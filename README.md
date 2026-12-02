@@ -26,9 +26,10 @@ El reto no es el CRUD: es **cobrar y desbloquear funcionalidades de forma segura
 - **Consistencia sin ORM.** Redis con `SET NX`, locks cortos y escrituras monotónicas: una orden pagada nunca retrocede, dos webhooks no emiten tokens distintos y un reintento devuelve el mismo resultado.
 - **Idempotencia de extremo a extremo.** Crear factura admite `Idempotency-Key`; verificar y publicar son idempotentes; publicar dos veces el mismo catálogo devuelve el mismo enlace y uno distinto devuelve `409`.
 - **Free tier como restricción de diseño.** Gate conservador de 9 GB usables sobre R2 Standard, medición con `ListObjectsV2`, fail closed si no se puede medir y visibilidad en health.
+- **Gate de Redis antes de cobrar.** Presupuesto mensual de comandos de Upstash medido con su Developer API, margen de seguridad, fail closed si no se puede medir y descarga degradada de entregas ya pagadas.
 - **Seguridad por defecto.** Catálogo de errores estable, `requestId` en cada respuesta, `Cache-Control` correcto, CORS explícito, throttling por endpoint y logs JSON sin secretos ni PII.
 - **Puertos y adaptadores.** Redis, R2 y QvaPay tienen implementaciones reales y dobles en memoria/fake para desarrollo y tests. Los dobles nunca se registran en producción.
-- **Calidad verificada.** TDD en cada módulo, 134 pruebas unitarias y 27 e2e; ESLint tipado, TypeScript estricto en nulos y build de producción.
+- **Calidad verificada.** TDD en cada módulo, pruebas unitarias y e2e; ESLint tipado, TypeScript estricto en nulos y build de producción.
 
 ## Stack
 
@@ -184,6 +185,9 @@ La lista completa, con valores de ejemplo y comentarios, está en [`.env.example
 | Servidor | `NODE_ENV`, `PORT`, `LOG_LEVEL` | `production` activa validaciones estrictas |
 | QvaPay | `QVAPAY_APP_ID`, `QVAPAY_APP_SECRET`, `QVAPAY_WEBHOOK_URL` | Las dos primeras son obligatorias en producción |
 | Redis | `REDIS_URL`, `REDIS_KEY_PREFIX` | `REDIS_URL` obligatoria en producción |
+| Upstash free tier | `UPSTASH_EMAIL`, `UPSTASH_API_KEY`, `UPSTASH_DATABASE_ID`, `UPSTASH_API_BASE_URL` | Las tres primeras son obligatorias en producción; la API key debe ser read-only |
+| Redis capacity | `REDIS_FREE_TIER_COMMANDS`, `REDIS_COMMAND_SAFETY_MARGIN`, `REDIS_COMMAND_WARNING_PERCENT`, `REDIS_ORDER_COMMAND_RESERVE`, `REDIS_STATS_CACHE_SECONDS` | Presupuesto del gate de ventas |
+| Redis resiliencia | `REDIS_COMMAND_TIMEOUT_MS`, `REDIS_RETRY_ATTEMPTS`, `REDIS_RETRY_BACKOFF_MS`, `REDIS_CIRCUIT_FAILURES`, `REDIS_CIRCUIT_COOLDOWN_SECONDS` | Timeout, reintentos y circuit breaker |
 | R2 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT` | Las cuatro primeras son obligatorias en producción; `R2_ENDPOINT` se deriva de la cuenta |
 | R2 free tier | `R2_FREE_TIER_STORAGE_BYTES`, `R2_STORAGE_SAFETY_MARGIN_BYTES`, `R2_STORAGE_WARNING_PERCENT` | Límites del gate de capacidad |
 | Catálogos | `CATALOG_STORAGE_DRIVER`, `PUBLIC_CATALOG_BASE_URL` | `memory` prohibido en producción |
@@ -192,7 +196,7 @@ La lista completa, con valores de ejemplo y comentarios, está en [`.env.example
 
 > **Nunca envíes al frontend** `QVAPAY_APP_SECRET`, `R2_SECRET_ACCESS_KEY` ni `PERMISSION_SECRET`. El frontend solo recibe el permiso JWT firmado y los datos públicos del catálogo.
 
-En producción el arranque falla si falta QvaPay, Redis o R2, o si `CATALOG_STORAGE_DRIVER=memory`.
+En producción el arranque falla si falta QvaPay, Redis, Upstash o R2, o si `CATALOG_STORAGE_DRIVER=memory`.
 
 ## Webhook de QvaPay
 
@@ -216,6 +220,30 @@ El bucket es privado y el backend solo usa **R2 Standard dentro del free tier**:
 - `blocked` significa que no cabe un catálogo de tamaño máximo; uno más pequeño todavía puede pasar la comprobación real.
 - `POST /api/payments/create` de catálogos y `POST /api/catalogs/publish` responden `503 STORAGE_CAPACITY_EXCEEDED` o `STORAGE_CAPACITY_UNAVAILABLE` **sin cobrar ni consumir permisos**. Es comportamiento esperado, no un fallo genérico.
 
+## Gate de Redis (Upstash free tier)
+
+Upstash Free incluye 500.000 comandos/mes, 250 MB y 10 GB/mes. Al agotar los comandos la base deja de servir y un pago podría quedar sin verificar, sin permiso o sin descarga. El backend deja de vender antes de llegar al límite.
+
+- `usable = REDIS_FREE_TIER_COMMANDS - REDIS_COMMAND_SAFETY_MARGIN` ⇒ por defecto `500.000 - 50.000 = 450.000` comandos.
+- `POST /api/payments/create` exige `used + REDIS_ORDER_COMMAND_RESERVE <= usable` antes de guardar la orden o crear la factura. `REDIS_ORDER_COMMAND_RESERVE` es 60 por defecto.
+- La medición usa la Developer API de Upstash con una API key read-only. No consume comandos de Redis y nunca se expone al frontend ni a los logs.
+- Si la API o el `PING` fallan, el gate falla cerrado con `503 REDIS_CAPACITY_UNAVAILABLE`. Si no queda presupuesto, responde `503 REDIS_CAPACITY_EXCEEDED`. Ambos llevan `Retry-After` y no crean factura.
+- Un replay con `Idempotency-Key` devuelve la factura cacheada sin volver a pasar por el gate: la factura ya existe y el cobro pudo haberse iniciado.
+- `GET /api/health` expone `checks.redis.capacity` con `status` (`ok | warning | blocked | unknown`), comandos usados/usables/restantes, reserva y consumo de bandwidth/storage. `blocked` y `unknown` degradan health; `warning` no.
+- Las entregas ya pagadas se leen de R2 en modo degradado si Redis falla tras agotar los reintentos transitorios. La marca de un solo uso usa un claim único y `SET NX GET`; el token HMAC sigue siendo obligatorio. `verify` y `consume` responden `503 SERVICE_UNAVAILABLE` con `Retry-After` si Redis no está disponible; nunca habilitan cupo ilimitado.
+- No compartas la base Upstash con otros proyectos: el free tier es por cuenta y el gate no mide ese uso externo.
+
+### Despliegue
+
+1. Crea Redis Free en Upstash en una región cercana y usa TLS (`rediss://`).
+2. Crea una API key read-only en Account → Developer API.
+3. Configura `REDIS_URL`, `UPSTASH_EMAIL`, `UPSTASH_API_KEY` y `UPSTASH_DATABASE_ID`.
+4. Mantén los defaults o ajusta margen y reserva según el consumo real.
+5. Ejecuta `pnpm build && pnpm test && pnpm test:e2e`.
+6. Verifica `GET /api/health` → `checks.redis.capacity.status = ok`.
+7. Alerta si el health global está `degraded` o si `capacity` es `warning | blocked | unknown`.
+8. Si está `blocked`, las ventas se detienen y las entregas pagadas siguen; espera el reset mensual o decide un upgrade (fuera de alcance).
+
 ## Entregas efímeras cifradas
 
 Dentro de QvaPay el contenedor no permite descargas (`<a download>` con blob queda bloqueado por el sandbox). Para entregar PDF, PNG, SVG o JSON sin pedir permisos adicionales:
@@ -229,7 +257,7 @@ Dentro de QvaPay el contenedor no permite descargas (`<a download>` con blob que
 Reglas de seguridad y capacidad:
 
 - La clave, el IV y el contenido en claro no se registran ni se almacenan en Redis o R2. R2 solo contiene ciphertext efímero; Redis solo la marca `delivery:used:<id>` (TTL) para el consumo único.
-- La lectura es de un solo uso (`SET NX` en Redis). Tras leerla, el objeto se borra de R2. Si R2 falla, se libera la marca y se responde `503 SERVICE_UNAVAILABLE`; si la metadata no declara expiración, se trata como caducada (`410`) y se borra.
+- La lectura es de un solo uso con un claim único y `SET NX GET` en Redis. Tras leerla, el objeto se borra de R2. Si Redis falla tras los reintentos, la entrega ya existente se sirve en modo degradado; si R2 falla, se libera el claim y se responde `503 SERVICE_UNAVAILABLE`. Si la metadata no declara expiración, se trata como caducada (`410`) y se borra.
 - Cuota propia de entregas: 500 MB (`DELIVERY_STORAGE_QUOTA_BYTES`) y 1.000 objetos. Si no cabe o no se puede medir, `503 STORAGE_CAPACITY_EXCEEDED`/`STORAGE_CAPACITY_UNAVAILABLE` **sin escribir nada**.
 - Configura un lifecycle de R2 para `deliveries/` (por ejemplo, 1 día) que borre huérfanos si el visor nunca se abre. No sustituye al borrado tras lectura.
 - `TRUST_PROXY=true` en Render para que el throttling use la IP real. La subida está limitada a `THROTTLE_DELIVERY_LIMIT` (10 por minuto por defecto).
@@ -258,6 +286,6 @@ Reglas de seguridad y capacidad:
 
 ## Estado del proyecto
 
-Fases backend 1, 3 y 5 implementadas: configuración, errores/logging, health, productos, pagos con QvaPay, permisos, catálogos, entregas efímeras cifradas y operación del free tier de R2. El frontend React vive en otro repositorio y es dueño de la calculadora, los PDF/QR, el cifrado AES-GCM, el visor de descargas, los datos locales y `sessionStorage`.
+Fases backend 1, 3 y 5 implementadas: configuración, errores/logging, health, productos, pagos con QvaPay, permisos, catálogos, entregas efímeras cifradas, gate de capacidad de Redis/Upstash y operación del free tier de R2. El frontend React vive en otro repositorio y es dueño de la calculadora, los PDF/QR, el cifrado AES-GCM, el visor de descargas, los datos locales y `sessionStorage`.
 
 Documentación interactiva de la API: `GET /api/docs` con `SWAGGER_ENABLED=true`.
