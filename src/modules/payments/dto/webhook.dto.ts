@@ -1,4 +1,10 @@
-import { IsIn, IsOptional, IsString } from 'class-validator';
+import {
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 
 export class WebhookDto {
   @IsString()
@@ -15,5 +21,7 @@ export class WebhookDto {
   amount!: string;
 
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
   updated_at!: string;
 }

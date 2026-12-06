@@ -569,6 +569,39 @@ describe('PaymentsService', () => {
         await store.hasWebhookEvent(dedupeKey(created.transactionUuid)),
       ).toBe(false);
     });
+
+    it('uses the server clock when updated_at is not a valid date', async () => {
+      const { store, service, clock } = setup();
+      const created = await createOrder(service);
+
+      await service.handleWebhook({
+        ...paidDto(created.orderId, created.transactionUuid),
+        updated_at: 'not-a-date',
+      });
+
+      expect(await store.getPaidAt(created.orderId)).toBe(
+        clock.now().toISOString(),
+      );
+      expect((await store.getOrder(created.orderId))?.status).toBe('paid');
+      expect(await store.getPermission(created.orderId)).toMatch(/^eyJ/);
+    });
+
+    it('does not let a future updated_at extend the permission', async () => {
+      const { store, service, clock } = setup();
+      const created = await createOrder(service);
+      const future = new Date(clock.now().getTime() + 3_600_000).toISOString();
+
+      await service.handleWebhook({
+        ...paidDto(created.orderId, created.transactionUuid),
+        updated_at: future,
+      });
+
+      expect(await store.getPaidAt(created.orderId)).toBe(
+        clock.now().toISOString(),
+      );
+      expect((await store.getOrder(created.orderId))?.status).toBe('paid');
+      expect(await store.getPermission(created.orderId)).toMatch(/^eyJ/);
+    });
   });
 
   describe('post-payment Redis failures', () => {

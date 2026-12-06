@@ -309,6 +309,21 @@ describe('Payments (e2e)', () => {
     expect((ignored.body as ApiBody).ignored).toBe(true);
   });
 
+  it('rejects an empty updated_at before writing paid state', async () => {
+    const created = await createOrder();
+
+    const res = await webhook({
+      transaction_uuid: created.transactionUuid,
+      remote_id: created.orderId,
+      status: 'paid',
+      amount: created.amount,
+      updated_at: '',
+    }).expect(400);
+
+    expect((res.body as ApiBody).code).toBe('VALIDATION_ERROR');
+    expect(await testApp.store.getPaidAt(created.orderId)).toBeNull();
+  });
+
   it('invalid JSON responds 400 BAD_REQUEST', async () => {
     const res = await request(testApp.app.getHttpServer())
       .post('/api/payments/create')

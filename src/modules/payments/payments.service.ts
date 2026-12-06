@@ -430,7 +430,11 @@ export class PaymentsService {
       }
 
       if (dto.status === 'paid') {
-        const paidAt = await this.store.markPaid(order.orderId, dto.updated_at);
+        // updated_at is provider-controlled; expiry starts at server time, as in verifyInner.
+        const paidAt = await this.store.markPaid(
+          order.orderId,
+          this.clock.now().toISOString(),
+        );
         const issued = this.permissions.issue(order, new Date(paidAt));
         try {
           await this.store.savePermission(order.orderId, issued.token);
