@@ -141,7 +141,6 @@ export class HttpQvaPayClient implements QvaPayClient {
         this.logger.event('warn', `qvapay.${operation}.response`, {
           httpStatus: response.status,
           contentType: response.headers.get('content-type'),
-          prefix: text.slice(0, 120),
         });
         throw new QvaPayError(
           'invalid_response',

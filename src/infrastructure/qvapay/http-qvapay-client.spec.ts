@@ -168,4 +168,26 @@ describe('HttpQvaPayClient', () => {
       retryAfterSeconds: 12,
     });
   });
+
+  it('does not log provider body fragments when the JSON is invalid', async () => {
+    fetchMock.mockResolvedValue(
+      new Response('SENTINEL-SECRET', { status: 200 }),
+    );
+    const event = jest.fn();
+    const client = new HttpQvaPayClient(config, { event } as never);
+
+    await expect(client.getTransaction('tx-1')).rejects.toMatchObject({
+      kind: 'invalid_response',
+    });
+
+    const calls = event.mock.calls as Array<
+      [string, string, Record<string, unknown>?]
+    >;
+    const responseCall = calls.find(
+      (call) => call[1] === 'qvapay.get_transaction.response',
+    );
+    expect(responseCall).toBeDefined();
+    expect(responseCall?.[2]).not.toHaveProperty('prefix');
+    expect(JSON.stringify(calls)).not.toContain('SENTINEL-SECRET');
+  });
 });
