@@ -5,6 +5,7 @@ import {
   Headers,
   Param,
   Post,
+  Req,
   Res,
 } from '@nestjs/common';
 import {
@@ -19,7 +20,7 @@ import {
   ApiTags,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { OnlyThrottle } from '../../common/http/throttle.decorators';
 import { AppError } from '../../common/errors/app-error';
 import { DeliveriesService } from './deliveries.service';
@@ -84,8 +85,17 @@ export class DeliveriesController {
   async open(
     @Param('id') id: string,
     @Headers('x-delivery-token') token: string | undefined,
+    @Req() request: FastifyRequest,
     @Res() reply: FastifyReply,
   ): Promise<void> {
+    if (request.method !== 'GET') {
+      reply
+        .header('Allow', 'GET')
+        .header('Cache-Control', 'no-store')
+        .code(405)
+        .send();
+      return;
+    }
     const result = await this.deliveries.open(id, token);
     reply
       .header('Cache-Control', 'no-store')

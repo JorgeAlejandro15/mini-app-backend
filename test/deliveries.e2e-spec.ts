@@ -160,4 +160,32 @@ describe('Deliveries (e2e)', () => {
       .expect(404);
     expect((second.body as ErrorBody).code).toBe('DELIVERY_NOT_FOUND');
   });
+
+  it('un HEAD no consume la entrega de un solo uso', async () => {
+    const receipt = await createDelivery();
+
+    await request(testApp.app.getHttpServer())
+      .head(`/api/deliveries/${receipt.id}`)
+      .set('x-delivery-token', receipt.token)
+      .expect(405)
+      .expect('Allow', 'GET');
+
+    const first = await request(testApp.app.getHttpServer())
+      .get(`/api/deliveries/${receipt.id}`)
+      .set('x-delivery-token', receipt.token)
+      .buffer(true)
+      .parse((res, callback) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => callback(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+
+    expect(Buffer.compare(first.body as Buffer, BINARY)).toBe(0);
+
+    await request(testApp.app.getHttpServer())
+      .get(`/api/deliveries/${receipt.id}`)
+      .set('x-delivery-token', receipt.token)
+      .expect(410);
+  });
 });
