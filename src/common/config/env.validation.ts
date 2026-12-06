@@ -136,6 +136,9 @@ const DEFAULTS: Partial<EnvironmentVariables> = {
   LOG_LEVEL: 'info',
 };
 
+const PERMISSION_SECRET_PLACEHOLDER =
+  'replace-with-at-least-32-random-characters';
+
 class EnvSchema implements EnvironmentVariables {
   @Transform(booleanWithDefault(false))
   @IsBoolean()
@@ -490,6 +493,18 @@ export function validateEnv(
     for (const key of required) {
       if (env[key] === undefined || env[key] === '')
         configErrors.push(`${key} is required`);
+    }
+    const permissionSecret =
+      typeof env.PERMISSION_SECRET === 'string' ? env.PERMISSION_SECRET : '';
+    if (permissionSecret === PERMISSION_SECRET_PLACEHOLDER) {
+      configErrors.push(
+        'PERMISSION_SECRET cannot be the .env.example placeholder in production',
+      );
+    }
+    if (permissionSecret.trim().length < 32) {
+      configErrors.push(
+        'PERMISSION_SECRET must contain at least 32 non-whitespace characters in production',
+      );
     }
     if (env.CATALOG_STORAGE_DRIVER === 'memory') {
       configErrors.push(

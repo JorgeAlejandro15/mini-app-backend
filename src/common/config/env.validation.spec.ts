@@ -1,6 +1,20 @@
 import { validateEnv } from './env.validation';
 
 describe('validateEnv', () => {
+  const productionEnv = {
+    NODE_ENV: 'production',
+    QVAPAY_APP_ID: 'app-id',
+    QVAPAY_APP_SECRET: 'app-secret',
+    REDIS_URL: 'rediss://default:secret@example.upstash.io:6379',
+    UPSTASH_EMAIL: 'owner@example.com',
+    UPSTASH_API_KEY: 'read-only-key',
+    UPSTASH_DATABASE_ID: 'db-id',
+    R2_ACCOUNT_ID: 'account',
+    R2_ACCESS_KEY_ID: 'key',
+    R2_SECRET_ACCESS_KEY: 'secret',
+    R2_BUCKET: 'bucket',
+  };
+
   it('aplica defaults en desarrollo', () => {
     process.env.NODE_ENV = 'development';
     process.env.PERMISSION_SECRET = 'x'.repeat(32);
@@ -219,5 +233,38 @@ describe('validateEnv', () => {
         DELIVERY_STORAGE_QUOTA_BYTES: '9999999',
       }),
     ).toThrow(/DELIVERY_STORAGE_QUOTA_BYTES/);
+  });
+
+  it('rechaza el placeholder público de PERMISSION_SECRET en producción', () => {
+    expect(() =>
+      validateEnv({
+        ...productionEnv,
+        PERMISSION_SECRET: 'replace-with-at-least-32-random-characters',
+      }),
+    ).toThrow(/PERMISSION_SECRET/);
+  });
+
+  it('rechaza un PERMISSION_SECRET en blanco en producción', () => {
+    expect(() =>
+      validateEnv({
+        ...productionEnv,
+        PERMISSION_SECRET: ' '.repeat(32),
+      }),
+    ).toThrow(/PERMISSION_SECRET/);
+  });
+
+  it('acepta un secreto de 32 caracteres en producción', () => {
+    expect(() =>
+      validateEnv({ ...productionEnv, PERMISSION_SECRET: 'x'.repeat(32) }),
+    ).not.toThrow();
+  });
+
+  it('permite el placeholder en desarrollo para no romper el .env.example', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'development',
+        PERMISSION_SECRET: 'replace-with-at-least-32-random-characters',
+      }),
+    ).not.toThrow();
   });
 });

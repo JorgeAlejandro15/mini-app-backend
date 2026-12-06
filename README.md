@@ -181,7 +181,7 @@ La lista completa, con valores de ejemplo y comentarios, está en [`.env.example
 
 | Grupo | Variables | Nota |
 | --- | --- | --- |
-| Siempre | `PERMISSION_SECRET` | Mínimo 32 caracteres; firma los permisos |
+| Siempre | `PERMISSION_SECRET` | Firma permisos JWT y tokens de entrega; en producción se exige un valor propio, no el de ejemplo |
 | Servidor | `NODE_ENV`, `PORT`, `LOG_LEVEL` | `production` activa validaciones estrictas |
 | QvaPay | `QVAPAY_APP_ID`, `QVAPAY_APP_SECRET`, `QVAPAY_WEBHOOK_URL` | Las dos primeras son obligatorias en producción |
 | Redis | `REDIS_URL`, `REDIS_KEY_PREFIX` | `REDIS_URL` obligatoria en producción |
@@ -281,6 +281,7 @@ Reglas de seguridad y capacidad:
 - **Snapshot de la orden.** Un cambio de precio o la retirada de un producto entre `create` y `verify` no invalida un pago ya iniciado.
 - **El pago tardío gana.** Una confirmación `paid` sobre `cancelled`, `failed` o `expired` emite permiso; nunca se cobra sin derecho.
 - **Fail closed en capacidad.** Si `ListObjectsV2` falla, no se crean facturas de catálogo ni se publica. Un fallo de medición nunca se interpreta como espacio disponible.
+- **Secretos propios en producción.** El arranque exige un `PERMISSION_SECRET` generado y rechaza el valor de ejemplo, con la misma filosofía `fail closed` que los gates de capacidad.
 - **Errores como contrato.** Códigos estables y mensajes públicos en español; el detalle interno se queda en logs saneados.
 - **Puertos pequeños.** Redis, R2 y QvaPay se pueden sustituir en tests sin tocar la lógica de negocio.
 
