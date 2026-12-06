@@ -244,6 +244,15 @@ describe('validateEnv', () => {
     ).toThrow(/PERMISSION_SECRET/);
   });
 
+  it('rechaza el placeholder con espacios en producción', () => {
+    expect(() =>
+      validateEnv({
+        ...productionEnv,
+        PERMISSION_SECRET: ' replace-with-at-least-32-random-characters ',
+      }),
+    ).toThrow(/PERMISSION_SECRET/);
+  });
+
   it('rechaza un PERMISSION_SECRET en blanco en producción', () => {
     expect(() =>
       validateEnv({

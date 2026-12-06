@@ -496,7 +496,7 @@ export function validateEnv(
     }
     const permissionSecret =
       typeof env.PERMISSION_SECRET === 'string' ? env.PERMISSION_SECRET : '';
-    if (permissionSecret === PERMISSION_SECRET_PLACEHOLDER) {
+    if (permissionSecret.trim() === PERMISSION_SECRET_PLACEHOLDER) {
       configErrors.push(
         'PERMISSION_SECRET cannot be the .env.example placeholder in production',
       );
