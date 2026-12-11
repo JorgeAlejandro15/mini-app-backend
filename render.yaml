@@ -1,0 +1,54 @@
+services:
+  - type: web
+    name: qvatools-api
+    runtime: node
+    plan: free
+    region: ohio
+    branch: main
+    autoDeployTrigger: commit
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
+    startCommand: pnpm start:prod
+    healthCheckPath: /api/health/live
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 24.24.0
+      - key: LOG_LEVEL
+        value: info
+      - key: TRUST_PROXY
+        value: true
+      - key: CATALOG_STORAGE_DRIVER
+        value: r2
+      - key: QVAPAY_API_BASE_URL
+        value: https://api.qvapay.com
+      - key: UPSTASH_API_BASE_URL
+        value: https://api.upstash.com/v2
+      - key: SWAGGER_ENABLED
+        value: true
+      - key: CORS_ORIGINS
+        value: https://qvatools.pages.dev
+      - key: PUBLIC_CATALOG_BASE_URL
+        value: https://qvatools.pages.dev/catalogo
+      - key: PERMISSION_SECRET
+        sync: false
+      - key: QVAPAY_APP_ID
+        sync: false
+      - key: QVAPAY_APP_SECRET
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: UPSTASH_EMAIL
+        sync: false
+      - key: UPSTASH_API_KEY
+        sync: false
+      - key: UPSTASH_DATABASE_ID
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
