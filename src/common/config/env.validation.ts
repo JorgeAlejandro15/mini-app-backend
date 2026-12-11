@@ -23,6 +23,7 @@ export interface EnvironmentVariables {
   QVAPAY_APP_SECRET?: string;
   QVAPAY_API_BASE_URL: string;
   QVAPAY_WEBHOOK_URL?: string;
+  RENDER_EXTERNAL_URL?: string;
   QVAPAY_WEBHOOK_TOLERANCE_SECONDS: number;
   QVAPAY_TIMEOUT_MS: number;
   QVAPAY_INVOICE_TTL_MINUTES: number;
@@ -176,6 +177,10 @@ class EnvSchema implements EnvironmentVariables {
   @IsOptional()
   @Matches(/^https:\/\//)
   QVAPAY_WEBHOOK_URL?: string;
+
+  @IsOptional()
+  @Matches(/^https:\/\//)
+  RENDER_EXTERNAL_URL?: string;
 
   @Transform(numberWithDefault(300))
   @IsInt()
