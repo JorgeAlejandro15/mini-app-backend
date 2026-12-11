@@ -74,6 +74,19 @@ describe('Health (e2e)', () => {
     expect(inspect).not.toHaveBeenCalled();
   });
 
+  it('GET /api/health/live no aplica ningún throttler', async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        request(app.getHttpServer()).get('/api/health/live'),
+      ),
+    );
+
+    for (const res of responses) {
+      expect(res.status).toBe(200);
+      expect(res.headers['retry-after']).toBeUndefined();
+    }
+  });
+
   it('GET /api/health incluye la capacidad de Redis cuando el gate está activo', async () => {
     const redisCapacity = app.get<RedisCapacityPort>(REDIS_CAPACITY);
     jest.spyOn(redisCapacity, 'enabled', 'get').mockReturnValue(true);

@@ -1,6 +1,7 @@
 import { Controller, Get, Header } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
+import { SkipAllThrottle } from '../../common/http/throttle.decorators';
 import type { HealthResponse, LivenessResponse } from './health.service';
 import { HealthService } from './health.service';
 
@@ -11,6 +12,7 @@ export class HealthController {
   constructor(private readonly health: HealthService) {}
 
   @Get('live')
+  @SkipAllThrottle()
   @Header('Cache-Control', 'no-store')
   @ApiOkResponse({
     description: 'Liveness del proceso',
