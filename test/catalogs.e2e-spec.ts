@@ -153,7 +153,7 @@ describe('Catalogs (e2e)', () => {
       .expect(200);
 
     expectRequestId(response);
-    expect(response.headers['cache-control']).toBe('public, max-age=60');
+    expect(response.headers['cache-control']).toBe('public, max-age=300');
     const body = response.body as CatalogBody;
     expect(body.schemaVersion).toBe(1);
     expect(body.slug).toBe(published.slug);
