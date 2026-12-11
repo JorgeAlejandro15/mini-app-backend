@@ -546,7 +546,11 @@ export function validateEnv(
     }
     for (const origin of env.CORS_ORIGINS) {
       const parsed = parseHttpsUrl(origin);
-      if (!parsed || parsed.origin !== origin || isLoopbackHost(parsed.hostname)) {
+      if (
+        !parsed ||
+        parsed.origin !== origin ||
+        isLoopbackHost(parsed.hostname)
+      ) {
         configErrors.push(
           `CORS_ORIGINS contains an invalid production origin: ${origin}`,
         );

@@ -74,9 +74,7 @@ describe('loadConfiguration', () => {
       RENDER_EXTERNAL_URL: 'https://qvatools-api.onrender.com',
     });
 
-    expect(config.qvapay.webhookUrl).toBe(
-      'https://example.com/custom-webhook',
-    );
+    expect(config.qvapay.webhookUrl).toBe('https://example.com/custom-webhook');
   });
 
   it('treats an empty QVAPAY_WEBHOOK_URL as absent', () => {

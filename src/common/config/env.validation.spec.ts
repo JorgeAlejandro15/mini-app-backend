@@ -300,9 +300,9 @@ describe('validateEnv', () => {
   });
 
   it('rechaza CORS comodín en producción', () => {
-    expect(() =>
-      validateEnv({ ...productionEnv, CORS_ORIGINS: '*' }),
-    ).toThrow(/CORS_ORIGINS/);
+    expect(() => validateEnv({ ...productionEnv, CORS_ORIGINS: '*' })).toThrow(
+      /CORS_ORIGINS/,
+    );
   });
 
   it('rechaza CORS localhost o HTTP en producción', () => {
@@ -321,7 +321,8 @@ describe('validateEnv', () => {
   });
 
   it('exige un webhook en producción', () => {
-    const { RENDER_EXTERNAL_URL: _render, ...withoutRender } = productionEnv;
+    const withoutRender: Record<string, unknown> = { ...productionEnv };
+    delete withoutRender.RENDER_EXTERNAL_URL;
 
     expect(() => validateEnv(withoutRender)).toThrow(/webhook/i);
   });
@@ -331,7 +332,8 @@ describe('validateEnv', () => {
   });
 
   it('acepta un QVAPAY_WEBHOOK_URL explícito', () => {
-    const { RENDER_EXTERNAL_URL: _render, ...withoutRender } = productionEnv;
+    const withoutRender: Record<string, unknown> = { ...productionEnv };
+    delete withoutRender.RENDER_EXTERNAL_URL;
 
     expect(() =>
       validateEnv({
