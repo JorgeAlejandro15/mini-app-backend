@@ -58,6 +58,22 @@ describe('Health (e2e)', () => {
     }
   });
 
+  it('GET /api/health/live responde 200 sin ejecutar el health pesado', async () => {
+    const redisCapacity = app.get<RedisCapacityPort>(REDIS_CAPACITY);
+    jest.spyOn(redisCapacity, 'enabled', 'get').mockReturnValue(true);
+    const inspect = jest.spyOn(redisCapacity, 'inspect');
+
+    const res = await request(app.getHttpServer())
+      .get('/api/health/live')
+      .expect(200);
+    const body = res.body as { status: string; uptimeSeconds: number };
+
+    expect(body.status).toBe('ok');
+    expect(typeof body.uptimeSeconds).toBe('number');
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(inspect).not.toHaveBeenCalled();
+  });
+
   it('GET /api/health incluye la capacidad de Redis cuando el gate está activo', async () => {
     const redisCapacity = app.get<RedisCapacityPort>(REDIS_CAPACITY);
     jest.spyOn(redisCapacity, 'enabled', 'get').mockReturnValue(true);

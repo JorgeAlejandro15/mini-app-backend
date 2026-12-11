@@ -323,4 +323,31 @@ describe('HealthService', () => {
     expect(failed.redisAvailability.markFailure).toHaveBeenCalledTimes(1);
     expect(failed.redisAvailability.markSuccess).not.toHaveBeenCalled();
   });
+
+  it('live no consulta dependencias externas ni escribe logs', () => {
+    const {
+      service,
+      store,
+      storage,
+      capacity,
+      redisCapacity,
+      redisAvailability,
+      event,
+    } = setup();
+    const storePing = jest.spyOn(store, 'ping');
+    const storagePing = jest.spyOn(storage, 'ping');
+
+    const result = service.live();
+
+    expect(result.status).toBe('ok');
+    expect(typeof result.uptimeSeconds).toBe('number');
+    expect(result.uptimeSeconds).toBeGreaterThanOrEqual(0);
+    expect(storePing).not.toHaveBeenCalled();
+    expect(storagePing).not.toHaveBeenCalled();
+    expect(capacity.inspect).not.toHaveBeenCalled();
+    expect(redisCapacity.inspect).not.toHaveBeenCalled();
+    expect(redisAvailability.canAttempt).not.toHaveBeenCalled();
+    expect(redisAvailability.run).not.toHaveBeenCalled();
+    expect(event).not.toHaveBeenCalled();
+  });
 });

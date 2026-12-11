@@ -42,6 +42,11 @@ export interface HealthResponse {
   };
 }
 
+export interface LivenessResponse {
+  status: 'ok';
+  uptimeSeconds: number;
+}
+
 @Injectable()
 export class HealthService {
   constructor(
@@ -56,6 +61,13 @@ export class HealthService {
     private readonly redisAvailability: RedisAvailability,
     private readonly logger: AppLogger,
   ) {}
+
+  live(): LivenessResponse {
+    return {
+      status: 'ok',
+      uptimeSeconds: Math.floor(process.uptime()),
+    };
+  }
 
   async check(): Promise<HealthResponse> {
     const startedAt = Date.now();
