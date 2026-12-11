@@ -6,12 +6,13 @@ import {
 import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
 import { AppConfigService } from './common/config/app-config.service';
+import { resolveTrustProxy } from './common/http/trust-proxy';
 import { AppLogger } from './common/logging/app-logger.service';
 
 async function bootstrap(): Promise<void> {
   const adapter = new FastifyAdapter({
     bodyLimit: 5 * 1024 * 1024,
-    trustProxy: process.env.TRUST_PROXY === 'true',
+    trustProxy: resolveTrustProxy(process.env.TRUST_PROXY),
     logger: false,
   });
   const app = await NestFactory.create<NestFastifyApplication>(
