@@ -115,6 +115,13 @@ export function loadConfiguration(
   const appId = get<string>('QVAPAY_APP_ID');
   const appSecret = get<string>('QVAPAY_APP_SECRET');
   const accountId = get<string>('R2_ACCOUNT_ID');
+  const explicitWebhook = get<string>('QVAPAY_WEBHOOK_URL')?.trim();
+  const renderExternalUrl = get<string>('RENDER_EXTERNAL_URL')?.trim();
+  const webhookUrl = explicitWebhook
+    ? explicitWebhook
+    : renderExternalUrl
+      ? `${renderExternalUrl.replace(/\/+$/, '')}/api/payments/webhook`
+      : undefined;
 
   return {
     nodeEnv: get<AppConfig['nodeEnv']>('NODE_ENV') ?? 'development',
@@ -133,7 +140,7 @@ export function loadConfiguration(
       appSecret,
       apiBaseUrl:
         get<string>('QVAPAY_API_BASE_URL') ?? 'https://api.qvapay.com',
-      webhookUrl: get<string>('QVAPAY_WEBHOOK_URL'),
+      webhookUrl,
       webhookToleranceSeconds: number('QVAPAY_WEBHOOK_TOLERANCE_SECONDS', 300),
       timeoutMs: number('QVAPAY_TIMEOUT_MS', 10000),
       invoiceTtlMinutes: number('QVAPAY_INVOICE_TTL_MINUTES', 15),

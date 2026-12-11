@@ -3,6 +3,10 @@ import { validateEnv } from './env.validation';
 describe('validateEnv', () => {
   const productionEnv = {
     NODE_ENV: 'production',
+    PERMISSION_SECRET: 'x'.repeat(32),
+    PUBLIC_CATALOG_BASE_URL: 'https://qvatools.pages.dev/catalogo',
+    CORS_ORIGINS: 'https://qvatools.pages.dev',
+    RENDER_EXTERNAL_URL: 'https://qvatools-api.onrender.com',
     QVAPAY_APP_ID: 'app-id',
     QVAPAY_APP_SECRET: 'app-secret',
     REDIS_URL: 'rediss://default:secret@example.upstash.io:6379',
@@ -273,6 +277,69 @@ describe('validateEnv', () => {
       validateEnv({
         NODE_ENV: 'development',
         PERMISSION_SECRET: 'replace-with-at-least-32-random-characters',
+      }),
+    ).not.toThrow();
+  });
+
+  it('rechaza un catálogo público por HTTP en producción', () => {
+    expect(() =>
+      validateEnv({
+        ...productionEnv,
+        PUBLIC_CATALOG_BASE_URL: 'http://qvatools.pages.dev/catalogo',
+      }),
+    ).toThrow(/PUBLIC_CATALOG_BASE_URL/);
+  });
+
+  it('rechaza un catálogo público en localhost en producción', () => {
+    expect(() =>
+      validateEnv({
+        ...productionEnv,
+        PUBLIC_CATALOG_BASE_URL: 'https://localhost:5173/catalogo',
+      }),
+    ).toThrow(/PUBLIC_CATALOG_BASE_URL/);
+  });
+
+  it('rechaza CORS comodín en producción', () => {
+    expect(() => validateEnv({ ...productionEnv, CORS_ORIGINS: '*' })).toThrow(
+      /CORS_ORIGINS/,
+    );
+  });
+
+  it('rechaza CORS localhost o HTTP en producción', () => {
+    expect(() =>
+      validateEnv({
+        ...productionEnv,
+        CORS_ORIGINS: 'http://localhost:5173',
+      }),
+    ).toThrow(/CORS_ORIGINS/);
+    expect(() =>
+      validateEnv({
+        ...productionEnv,
+        CORS_ORIGINS: 'https://qvatools.pages.dev/',
+      }),
+    ).toThrow(/CORS_ORIGINS/);
+  });
+
+  it('exige un webhook en producción', () => {
+    const withoutRender: Record<string, unknown> = { ...productionEnv };
+    delete withoutRender.RENDER_EXTERNAL_URL;
+
+    expect(() => validateEnv(withoutRender)).toThrow(/webhook/i);
+  });
+
+  it('acepta RENDER_EXTERNAL_URL como origen del webhook', () => {
+    expect(() => validateEnv(productionEnv)).not.toThrow();
+  });
+
+  it('acepta un QVAPAY_WEBHOOK_URL explícito', () => {
+    const withoutRender: Record<string, unknown> = { ...productionEnv };
+    delete withoutRender.RENDER_EXTERNAL_URL;
+
+    expect(() =>
+      validateEnv({
+        ...withoutRender,
+        QVAPAY_WEBHOOK_URL:
+          'https://qvatools-api.onrender.com/api/payments/webhook',
       }),
     ).not.toThrow();
   });

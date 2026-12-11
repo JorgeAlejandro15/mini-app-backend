@@ -57,4 +57,34 @@ describe('loadConfiguration', () => {
     expect(config.http.throttleLimit).toBe(7);
     expect(config.http.corsOrigins).toEqual(['http://a.test']);
   });
+
+  it('derives the webhook URL from RENDER_EXTERNAL_URL', () => {
+    const config = loadConfiguration({
+      RENDER_EXTERNAL_URL: 'https://qvatools-api.onrender.com/',
+    });
+
+    expect(config.qvapay.webhookUrl).toBe(
+      'https://qvatools-api.onrender.com/api/payments/webhook',
+    );
+  });
+
+  it('prefers an explicit QVAPAY_WEBHOOK_URL', () => {
+    const config = loadConfiguration({
+      QVAPAY_WEBHOOK_URL: 'https://example.com/custom-webhook',
+      RENDER_EXTERNAL_URL: 'https://qvatools-api.onrender.com',
+    });
+
+    expect(config.qvapay.webhookUrl).toBe('https://example.com/custom-webhook');
+  });
+
+  it('treats an empty QVAPAY_WEBHOOK_URL as absent', () => {
+    const config = loadConfiguration({
+      QVAPAY_WEBHOOK_URL: '',
+      RENDER_EXTERNAL_URL: 'https://qvatools-api.onrender.com',
+    });
+
+    expect(config.qvapay.webhookUrl).toBe(
+      'https://qvatools-api.onrender.com/api/payments/webhook',
+    );
+  });
 });

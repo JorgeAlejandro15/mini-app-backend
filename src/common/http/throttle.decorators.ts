@@ -10,6 +10,12 @@ export const THROTTLER_NAMES = [
 
 export type ThrottlerName = (typeof THROTTLER_NAMES)[number];
 
+export function SkipAllThrottle(): ReturnType<typeof SkipThrottle> {
+  return SkipThrottle(
+    Object.fromEntries(THROTTLER_NAMES.map((name) => [name, true])),
+  );
+}
+
 export function OnlyThrottle(
   name: ThrottlerName,
 ): ReturnType<typeof SkipThrottle> {

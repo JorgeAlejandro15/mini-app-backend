@@ -23,6 +23,7 @@ export interface EnvironmentVariables {
   QVAPAY_APP_SECRET?: string;
   QVAPAY_API_BASE_URL: string;
   QVAPAY_WEBHOOK_URL?: string;
+  RENDER_EXTERNAL_URL?: string;
   QVAPAY_WEBHOOK_TOLERANCE_SECONDS: number;
   QVAPAY_TIMEOUT_MS: number;
   QVAPAY_INVOICE_TTL_MINUTES: number;
@@ -176,6 +177,10 @@ class EnvSchema implements EnvironmentVariables {
   @IsOptional()
   @Matches(/^https:\/\//)
   QVAPAY_WEBHOOK_URL?: string;
+
+  @IsOptional()
+  @Matches(/^https:\/\//)
+  RENDER_EXTERNAL_URL?: string;
 
   @Transform(numberWithDefault(300))
   @IsInt()
@@ -458,6 +463,21 @@ class EnvSchema implements EnvironmentVariables {
   LOG_LEVEL!: 'debug' | 'info' | 'warn' | 'error';
 }
 
+function parseHttpsUrl(value: string): URL | undefined {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(
+    hostname.toLowerCase(),
+  );
+}
+
 export function validateEnv(
   config: Record<string, unknown>,
 ): EnvironmentVariables {
@@ -509,6 +529,38 @@ export function validateEnv(
     if (env.CATALOG_STORAGE_DRIVER === 'memory') {
       configErrors.push(
         'CATALOG_STORAGE_DRIVER cannot be memory in production',
+      );
+    }
+
+    const catalogUrl = parseHttpsUrl(env.PUBLIC_CATALOG_BASE_URL);
+    if (!catalogUrl || isLoopbackHost(catalogUrl.hostname)) {
+      configErrors.push(
+        'PUBLIC_CATALOG_BASE_URL must be a public https URL in production',
+      );
+    }
+
+    if (env.CORS_ORIGINS.length === 0) {
+      configErrors.push(
+        'CORS_ORIGINS must contain at least one origin in production',
+      );
+    }
+    for (const origin of env.CORS_ORIGINS) {
+      const parsed = parseHttpsUrl(origin);
+      if (
+        !parsed ||
+        parsed.origin !== origin ||
+        isLoopbackHost(parsed.hostname)
+      ) {
+        configErrors.push(
+          `CORS_ORIGINS contains an invalid production origin: ${origin}`,
+        );
+      }
+    }
+
+    const webhookUrl = env.QVAPAY_WEBHOOK_URL ?? env.RENDER_EXTERNAL_URL;
+    if (!webhookUrl) {
+      configErrors.push(
+        'QVAPAY_WEBHOOK_URL or RENDER_EXTERNAL_URL is required in production',
       );
     }
   }

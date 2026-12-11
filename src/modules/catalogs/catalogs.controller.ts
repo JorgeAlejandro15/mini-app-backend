@@ -81,7 +81,7 @@ export class CatalogsController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<PublishedCatalog> {
     const catalog = await this.catalogs.getBySlug(slug);
-    reply.header('Cache-Control', 'public, max-age=60');
+    reply.header('Cache-Control', 'public, max-age=300');
     reply.type('application/json; charset=utf-8');
     return catalog;
   }
