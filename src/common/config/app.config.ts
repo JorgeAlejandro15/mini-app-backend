@@ -131,7 +131,7 @@ export function loadConfiguration(
       secret: get<string>('PERMISSION_SECRET') ?? '',
       issuer: 'qvatools',
       audience: 'qvatools-permission',
-      calculatorTtlMinutes: number('PERMISSION_CALCULATOR_TTL_MINUTES', 35),
+      calculatorTtlMinutes: number('PERMISSION_CALCULATOR_TTL_MINUTES', 30),
       quotesTtlMinutes: number('PERMISSION_QUOTES_TTL_MINUTES', 1440),
       catalogTtlMinutes: number('PERMISSION_CATALOG_TTL_MINUTES', 10080),
     },

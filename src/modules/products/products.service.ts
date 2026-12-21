@@ -10,6 +10,7 @@ export class ProductsService {
   list(): ProductDefinition[] {
     const prices = this.config.value.prices;
     const permission = this.config.value.permission;
+    const calculatorMinutes = permission.calculatorTtlMinutes;
     const publishBeforeDays = Math.round(permission.catalogTtlMinutes / 1440);
 
     const calculator = (): GrantSpec[] => [
@@ -33,8 +34,8 @@ export class ProductsService {
     return [
       {
         id: 'calculator',
-        name: 'Calculadora (35 min)',
-        description: 'Desbloquea la calculadora durante 35 minutos.',
+        name: `Calculadora (${calculatorMinutes} min)`,
+        description: `Desbloquea la calculadora durante ${calculatorMinutes} minutos.`,
         priceCents: prices.calculator,
         currency: 'USD',
         grants: calculator(),
@@ -74,8 +75,7 @@ export class ProductsService {
       {
         id: 'entrepreneur-pack',
         name: 'Pack Emprendedor',
-        description:
-          'Calculadora 35 min, 5 cotizaciones y catálogo de 30 días.',
+        description: `Calculadora ${calculatorMinutes} min, 5 cotizaciones y catálogo de 30 días.`,
         priceCents: prices.entrepreneurPack,
         currency: 'USD',
         grants: [...calculator(), ...quotes(5), ...catalog(30)],
