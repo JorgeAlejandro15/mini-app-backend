@@ -4,10 +4,10 @@ export class ProductResponseDto {
   @ApiProperty({ example: 'calculator' })
   id!: string;
 
-  @ApiProperty({ example: 'Calculadora (35 min)' })
+  @ApiProperty({ example: 'Calculadora (30 min)' })
   name!: string;
 
-  @ApiProperty({ example: 'Desbloquea la calculadora durante 35 minutos.' })
+  @ApiProperty({ example: 'Desbloquea la calculadora durante 30 minutos.' })
   description!: string;
 
   @ApiProperty({ example: 19 })

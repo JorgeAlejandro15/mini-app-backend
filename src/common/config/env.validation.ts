@@ -103,7 +103,7 @@ const DEFAULTS: Partial<EnvironmentVariables> = {
   PRICE_QUOTE_CENTS: 15,
   PRICE_QUOTE_PACK_5_CENTS: 49,
   PRICE_ENTREPRENEUR_PACK_CENTS: 149,
-  PERMISSION_CALCULATOR_TTL_MINUTES: 35,
+  PERMISSION_CALCULATOR_TTL_MINUTES: 30,
   PERMISSION_QUOTES_TTL_MINUTES: 1440,
   PERMISSION_CATALOG_TTL_MINUTES: 10080,
   REDIS_KEY_PREFIX: 'qv',
@@ -230,7 +230,7 @@ class EnvSchema implements EnvironmentVariables {
   @Min(1)
   PRICE_ENTREPRENEUR_PACK_CENTS!: number;
 
-  @Transform(numberWithDefault(35))
+  @Transform(numberWithDefault(30))
   @IsInt()
   @Min(5)
   @Max(1440)

@@ -36,12 +36,30 @@ describe('ProductsService', () => {
     ).toBe(25);
   });
 
+  it('deriva los textos de la calculadora del TTL configurado', () => {
+    const overridden = {
+      value: {
+        ...config.value,
+        permission: { ...config.value.permission, calculatorTtlMinutes: 45 },
+      },
+    } as AppConfigService;
+    const service45 = new ProductsService(overridden);
+
+    expect(service45.getById('calculator').name).toBe('Calculadora (45 min)');
+    expect(service45.getById('calculator').description).toBe(
+      'Desbloquea la calculadora durante 45 minutos.',
+    );
+    expect(service45.getById('entrepreneur-pack').description).toBe(
+      'Calculadora 45 min, 5 cotizaciones y catálogo de 30 días.',
+    );
+  });
+
   it('the entrepreneur pack grants calculator, five quotes and a 30-day catalog', () => {
     const pack = service.getById('entrepreneur-pack');
 
     expect(pack.grants).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ type: 'calculator:session', ttlMinutes: 35 }),
+        expect.objectContaining({ type: 'calculator:session', ttlMinutes: 30 }),
         expect.objectContaining({
           type: 'quotes',
           quantity: 5,
@@ -57,11 +75,11 @@ describe('ProductsService', () => {
     );
   });
 
-  it('describe la calculadora como sesión de 35 minutos', () => {
+  it('describe la calculadora como sesión de 30 minutos', () => {
     const p = service.getById('calculator');
-    expect(p.name).toBe('Calculadora (35 min)');
-    expect(p.description).toBe('Desbloquea la calculadora durante 35 minutos.');
-    expect(p.grants[0]?.ttlMinutes).toBe(35);
+    expect(p.name).toBe('Calculadora (30 min)');
+    expect(p.description).toBe('Desbloquea la calculadora durante 30 minutos.');
+    expect(p.grants[0]?.ttlMinutes).toBe(30);
   });
 
   it('throws PRODUCT_NOT_FOUND for an unknown id', () => {
