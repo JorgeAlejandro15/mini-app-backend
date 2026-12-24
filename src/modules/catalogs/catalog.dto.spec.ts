@@ -73,6 +73,24 @@ describe('CatalogDto validation', () => {
     ).toBe(true);
   });
 
+  it('devuelve VALIDATION_ERROR ante productos ausentes, no array o con entradas nulas', async () => {
+    for (const products of [
+      undefined,
+      'x',
+      [null],
+      [{ ...validProduct, category: 42 }],
+    ]) {
+      let caught: unknown;
+      try {
+        await validate({ ...validCatalog, products });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(AppError);
+      expect((caught as AppError).code).toBe('VALIDATION_ERROR');
+    }
+  });
+
   it('rechaza un catálogo serializado mayor que 5 MiB sin exponer valores', async () => {
     const bigImage = `data:image/jpeg;base64,${'A'.repeat(270_000)}`;
     const products = Array.from({ length: 20 }, () => ({

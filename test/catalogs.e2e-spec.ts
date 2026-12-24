@@ -237,6 +237,26 @@ describe('Catalogs (e2e)', () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it('responde 400 VALIDATION_ERROR ante un cuerpo con products malformado', async () => {
+    const { token } = await buyCatalog();
+    const put = jest.spyOn(storage, 'put');
+
+    for (const products of [undefined, 'x', [null]]) {
+      const res = await request(testApp.app.getHttpServer())
+        .post('/api/catalogs/publish')
+        .set('authorization', `Bearer ${token}`)
+        .send({
+          businessName: 'Taller',
+          currency: 'USD',
+          categories: ['Ropa'],
+          products,
+        })
+        .expect(400);
+      expect((res.body as ErrorBody).code).toBe('VALIDATION_ERROR');
+    }
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it('no consume el permiso si la capacidad se llena antes de publicar', async () => {
     const { token } = await buyCatalog();
     const spy = jest

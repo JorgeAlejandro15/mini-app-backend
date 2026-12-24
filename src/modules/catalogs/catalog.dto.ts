@@ -137,9 +137,16 @@ export async function validate(input: unknown): Promise<CatalogDto> {
   const details =
     errors.length > 0 ? [...validationExceptionFactory(errors).details] : [];
 
-  if (dto.categories) {
+  if (Array.isArray(dto.categories) && Array.isArray(dto.products)) {
+    const categories = dto.categories;
     dto.products.forEach((product, index) => {
-      if (product.category && !dto.categories?.includes(product.category)) {
+      const category =
+        product &&
+        typeof product === 'object' &&
+        typeof product.category === 'string'
+          ? product.category
+          : undefined;
+      if (category && !categories.includes(category)) {
         details.push({
           field: `products.${index}.category`,
           message: 'La categoría del producto no existe en categories.',
