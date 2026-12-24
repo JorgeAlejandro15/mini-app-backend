@@ -151,6 +151,24 @@ describe('validateEnv', () => {
     expect(env.THROTTLE_DELIVERY_LIMIT).toBe(10);
   });
 
+  it('rechaza límites de webhook fuera de rango', () => {
+    const baseEnv = {
+      NODE_ENV: 'test',
+      PERMISSION_SECRET: 'x'.repeat(32),
+    };
+    for (const [key, value] of [
+      ['WEBHOOK_BODY_LIMIT_BYTES', '100'],
+      ['WEBHOOK_RATE_LIMIT_PER_IP', '0'],
+      ['WEBHOOK_MAX_CONCURRENT', '65'],
+      ['THROTTLE_HEALTH_LIMIT', '0'],
+      ['THROTTLE_HEALTH_LIMIT', '121'],
+    ]) {
+      expect(() => validateEnv({ ...baseEnv, [key]: value })).toThrow(
+        new RegExp(key),
+      );
+    }
+  });
+
   it('rechaza entregas con TTL demasiado corto', () => {
     expect(() =>
       validateEnv({

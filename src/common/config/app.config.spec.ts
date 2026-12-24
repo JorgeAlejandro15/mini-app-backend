@@ -26,6 +26,17 @@ describe('loadConfiguration', () => {
     expect(config.redis.availability.retryAttempts).toBe(2);
   });
 
+  it('carga los defaults de protección del webhook y del bucket health', () => {
+    const config = loadConfiguration({});
+    expect(config.http.webhookBodyLimitBytes).toBe(16_384);
+    expect(config.http.webhookRateLimitPerIp).toBe(120);
+    expect(config.http.webhookRateLimitGlobal).toBe(300);
+    expect(config.http.webhookRateWindowSeconds).toBe(60);
+    expect(config.http.webhookMaxConcurrent).toBe(8);
+    expect(config.http.webhookMaxTrackedIps).toBe(1_000);
+    expect(config.http.throttleHealthLimit).toBe(30);
+  });
+
   it('enables the Upstash gate only when all credentials are present', () => {
     const disabled = loadConfiguration({
       NODE_ENV: 'test',

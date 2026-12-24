@@ -7,11 +7,13 @@ import { AppConfigService } from './common/config/app-config.service';
 import { AllExceptionsFilter } from './common/errors/all-exceptions.filter';
 import { AppError } from './common/errors/app-error';
 import { ErrorResponseFactory } from './common/errors/error-response.factory';
-import type { ErrorResponse } from './common/errors/error-response.factory';
 import { validationExceptionFactory } from './common/errors/validation.exception-factory';
+import { sendFastifyError } from './common/http/send-fastify-error';
 import { AppLogger } from './common/logging/app-logger.service';
 import { RequestContextService } from './common/logging/request-context.service';
 import { RequestLifecycleHooks } from './common/logging/request-lifecycle.hooks';
+import { WebhookAbuseService } from './modules/payments/webhook-abuse.service';
+import { registerWebhookRequestHooks } from './modules/payments/webhook-request.hooks';
 
 interface RequestWithContext extends FastifyRequest {
   requestContext?: { requestId: string };
@@ -29,6 +31,12 @@ export function configureApp(
   new RequestLifecycleHooks(requestContext, logger).register(
     adapter.getInstance(),
   );
+  registerWebhookRequestHooks(adapter.getInstance(), {
+    config,
+    factory,
+    context: requestContext,
+    abuse: app.get(WebhookAbuseService),
+  });
   adapter
     .getInstance()
     .addContentTypeParser(
@@ -113,16 +121,4 @@ function requestId(
     context.get()?.requestId ??
     randomUUID()
   );
-}
-
-function sendFastifyError(reply: FastifyReply, body: ErrorResponse): void {
-  reply
-    .code(body.statusCode)
-    .header('x-request-id', body.requestId)
-    .header('Cache-Control', 'no-store')
-    .type('application/json; charset=utf-8');
-  if (body.retryAfterSeconds !== undefined) {
-    reply.header('Retry-After', String(body.retryAfterSeconds));
-  }
-  reply.send(body);
 }

@@ -81,6 +81,13 @@ export interface AppConfig {
     throttleVerifyLimit: number;
     throttlePublishLimit: number;
     throttleDeliveryLimit: number;
+    throttleHealthLimit: number;
+    webhookBodyLimitBytes: number;
+    webhookRateLimitPerIp: number;
+    webhookRateLimitGlobal: number;
+    webhookRateWindowSeconds: number;
+    webhookMaxConcurrent: number;
+    webhookMaxTrackedIps: number;
   };
   swaggerEnabled: boolean;
 }
@@ -217,6 +224,13 @@ export function loadConfiguration(
       throttleVerifyLimit: number('THROTTLE_VERIFY_LIMIT', 30),
       throttlePublishLimit: number('THROTTLE_PUBLISH_LIMIT', 5),
       throttleDeliveryLimit: number('THROTTLE_DELIVERY_LIMIT', 10),
+      throttleHealthLimit: number('THROTTLE_HEALTH_LIMIT', 30),
+      webhookBodyLimitBytes: number('WEBHOOK_BODY_LIMIT_BYTES', 16_384),
+      webhookRateLimitPerIp: number('WEBHOOK_RATE_LIMIT_PER_IP', 120),
+      webhookRateLimitGlobal: number('WEBHOOK_RATE_LIMIT_GLOBAL', 300),
+      webhookRateWindowSeconds: number('WEBHOOK_RATE_WINDOW_SECONDS', 60),
+      webhookMaxConcurrent: number('WEBHOOK_MAX_CONCURRENT', 8),
+      webhookMaxTrackedIps: number('WEBHOOK_MAX_TRACKED_IPS', 1_000),
     },
     swaggerEnabled: bool('SWAGGER_ENABLED', true),
   };

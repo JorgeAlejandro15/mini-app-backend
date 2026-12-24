@@ -6,6 +6,8 @@ import { PaymentsController } from './payments.controller';
 import { PaymentStore } from './payment.store';
 import { PaymentsService } from './payments.service';
 import { PermissionService } from './permission.service';
+import { WebhookAbuseService } from './webhook-abuse.service';
+import { WebhookConcurrencyInterceptor } from './webhook-concurrency.interceptor';
 import { WebhookSignatureGuard } from './webhook-signature.guard';
 import { WebhookSignatureService } from './webhook-signature.service';
 
@@ -29,6 +31,8 @@ import { WebhookSignatureService } from './webhook-signature.service';
     PaymentsService,
     WebhookSignatureService,
     WebhookSignatureGuard,
+    WebhookAbuseService,
+    WebhookConcurrencyInterceptor,
   ],
   exports: [
     PaymentStore,
@@ -36,6 +40,8 @@ import { WebhookSignatureService } from './webhook-signature.service';
     PaymentsService,
     WebhookSignatureService,
     WebhookSignatureGuard,
+    WebhookAbuseService,
+    WebhookConcurrencyInterceptor,
   ],
 })
 export class PaymentsModule {}
