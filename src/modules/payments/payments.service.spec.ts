@@ -602,6 +602,80 @@ describe('PaymentsService', () => {
       expect((await store.getOrder(created.orderId))?.status).toBe('paid');
       expect(await store.getPermission(created.orderId)).toMatch(/^eyJ/);
     });
+
+    it('devuelve 503 reintentable si otra entrega del webhook sigue en curso', async () => {
+      const { store, service } = setup();
+      const created = await createOrder(service);
+      jest.spyOn(store, 'claimWebhookEvent').mockResolvedValueOnce(false);
+      jest.spyOn(store, 'hasWebhookEvent').mockResolvedValue(false);
+      const markPaid = jest.spyOn(store, 'markPaid');
+      const markWebhookEvent = jest.spyOn(store, 'markWebhookEvent');
+
+      await expect(
+        service.handleWebhook(
+          paidDto(created.orderId, created.transactionUuid),
+        ),
+      ).rejects.toMatchObject({
+        code: 'SERVICE_UNAVAILABLE',
+        retryAfterSeconds: 5,
+      });
+      expect(markPaid).not.toHaveBeenCalled();
+      expect(markWebhookEvent).not.toHaveBeenCalled();
+    });
+
+    it('libera el claim y no marca el evento si falla el procesamiento', async () => {
+      const { store, service } = setup();
+      const created = await createOrder(service);
+      const dto = paidDto(created.orderId, created.transactionUuid);
+      jest
+        .spyOn(store, 'updateOrder')
+        .mockRejectedValueOnce(new AppError('SERVICE_UNAVAILABLE'));
+      const markWebhookEvent = jest.spyOn(store, 'markWebhookEvent');
+
+      await expect(service.handleWebhook(dto)).rejects.toMatchObject({
+        code: 'SERVICE_UNAVAILABLE',
+        retryAfterSeconds: 5,
+      });
+      expect(markWebhookEvent).not.toHaveBeenCalled();
+      await expect(service.handleWebhook(dto)).resolves.toEqual({
+        received: true,
+      });
+      expect((await store.getOrder(created.orderId))?.status).toBe('paid');
+    });
+
+    it('responde duplicate en la segunda entrega ya procesada', async () => {
+      const { store, service } = setup();
+      const created = await createOrder(service);
+      const dto = paidDto(created.orderId, created.transactionUuid);
+      const markPaid = jest.spyOn(store, 'markPaid');
+      const markWebhookEvent = jest.spyOn(store, 'markWebhookEvent');
+
+      await service.handleWebhook(dto);
+      await expect(service.handleWebhook(dto)).resolves.toEqual({
+        received: true,
+        duplicate: true,
+      });
+      expect(markPaid).toHaveBeenCalledTimes(1);
+      expect(markWebhookEvent).toHaveBeenCalledTimes(1);
+      expect(await store.getPermission(created.orderId)).toMatch(/^eyJ/);
+    });
+
+    it('propaga Retry-After 5 en cualquier 503 del webhook', async () => {
+      const { store, service } = setup();
+      const created = await createOrder(service);
+      jest
+        .spyOn(store, 'savePermission')
+        .mockRejectedValue(new Error('redis down'));
+
+      await expect(
+        service.handleWebhook(
+          paidDto(created.orderId, created.transactionUuid),
+        ),
+      ).rejects.toMatchObject({
+        code: 'SERVICE_UNAVAILABLE',
+        retryAfterSeconds: 5,
+      });
+    });
   });
 
   describe('post-payment Redis failures', () => {

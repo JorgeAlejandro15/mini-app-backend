@@ -324,6 +324,50 @@ describe('Payments (e2e)', () => {
     expect(await testApp.store.getPaidAt(created.orderId)).toBeNull();
   });
 
+  it('responde 503 con Retry-After si falla el guardado y procesa el reintento', async () => {
+    const created = await createOrder();
+    const dto = {
+      transaction_uuid: created.transactionUuid,
+      remote_id: created.orderId,
+      status: 'paid',
+      amount: created.amount,
+      updated_at: '2026-01-01T00:00:30Z',
+    };
+    jest
+      .spyOn(testApp.store, 'updateOrder')
+      .mockRejectedValueOnce(new Error('lock busy'));
+
+    const failed = await webhook(dto).expect(503);
+    expect(failed.headers['retry-after']).toBe('5');
+    expect((failed.body as ApiBody).code).toBe('SERVICE_UNAVAILABLE');
+
+    const retry = await webhook(dto).expect(200);
+    expect(retry.body).toEqual({ received: true });
+    expect((await testApp.store.getOrder(created.orderId))?.status).toBe(
+      'paid',
+    );
+  });
+
+  it('no responde 200 si otra entrega mantiene el claim', async () => {
+    const created = await createOrder();
+    jest.spyOn(testApp.store, 'claimWebhookEvent').mockResolvedValueOnce(false);
+    jest.spyOn(testApp.store, 'hasWebhookEvent').mockResolvedValue(false);
+
+    const res = await webhook({
+      transaction_uuid: created.transactionUuid,
+      remote_id: created.orderId,
+      status: 'paid',
+      amount: created.amount,
+      updated_at: '2026-01-01T00:00:30Z',
+    }).expect(503);
+
+    expect(res.headers['retry-after']).toBe('5');
+    expect((res.body as ApiBody).code).toBe('SERVICE_UNAVAILABLE');
+    expect((await testApp.store.getOrder(created.orderId))?.status).toBe(
+      'pending',
+    );
+  });
+
   it('invalid JSON responds 400 BAD_REQUEST', async () => {
     const res = await request(testApp.app.getHttpServer())
       .post('/api/payments/create')

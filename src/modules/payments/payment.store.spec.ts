@@ -196,4 +196,16 @@ describe('PaymentStore', () => {
 
     expect((await store.getOrder('order-1'))?.transactionUuid).toBe('tx-1');
   });
+
+  it('reclama un evento de webhook una sola vez y solo lo libera su dueño', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    const key = 'tx-1:paid:2026-01-01T00:00:30Z';
+
+    expect(await store.claimWebhookEvent(key, 'claim-1')).toBe(true);
+    expect(await store.claimWebhookEvent(key, 'claim-2')).toBe(false);
+    await store.releaseWebhookClaim(key, 'claim-2');
+    expect(await store.claimWebhookEvent(key, 'claim-3')).toBe(false);
+    await store.releaseWebhookClaim(key, 'claim-1');
+    expect(await store.claimWebhookEvent(key, 'claim-3')).toBe(true);
+  });
 });

@@ -429,51 +429,89 @@ export class PaymentsService {
         return { received: true, duplicate: true };
       }
 
-      if (dto.status === 'paid') {
-        // updated_at is provider-controlled; expiry starts at server time, as in verifyInner.
-        const paidAt = await this.store.markPaid(
-          order.orderId,
-          this.clock.now().toISOString(),
-        );
-        const issued = this.permissions.issue(order, new Date(paidAt));
-        try {
-          await this.store.savePermission(order.orderId, issued.token);
-        } catch {
-          throw new AppError('SERVICE_UNAVAILABLE');
+      const claim = randomUUID();
+      if (!(await this.store.claimWebhookEvent(key, claim))) {
+        if (await this.store.hasWebhookEvent(key)) {
+          return { received: true, duplicate: true };
         }
-        await this.store.updateOrder(order.orderId, (current) => ({
-          ...current,
-          status: 'paid',
-          paidAt,
-          permissionExpiresAt: this.maxExpiry(issued.grants),
-        }));
+        throw new AppError('SERVICE_UNAVAILABLE', { retryAfterSeconds: 5 });
+      }
+
+      try {
+        if (dto.status === 'paid') {
+          // updated_at is provider-controlled; expiry starts at server time, as in verifyInner.
+          const paidAt = await this.store.markPaid(
+            order.orderId,
+            this.clock.now().toISOString(),
+          );
+          const issued = this.permissions.issue(order, new Date(paidAt));
+          try {
+            await this.store.savePermission(order.orderId, issued.token);
+          } catch {
+            throw new AppError('SERVICE_UNAVAILABLE', {
+              retryAfterSeconds: 5,
+            });
+          }
+          await this.store.updateOrder(order.orderId, (current) => ({
+            ...current,
+            status: 'paid',
+            paidAt,
+            permissionExpiresAt: this.maxExpiry(issued.grants),
+          }));
+          await this.store.markWebhookEvent(key);
+          this.logger.event('info', 'payment.webhook.processed', {
+            orderId: order.orderId,
+            productId: order.productId,
+          });
+          return { received: true };
+        }
+
+        if (dto.status === 'cancelled' || dto.status === 'failed') {
+          await this.store.updateOrder(order.orderId, (current) =>
+            current.status === 'paid'
+              ? current
+              : { ...current, status: dto.status as 'cancelled' | 'failed' },
+          );
+        } else if (dto.status === 'pending') {
+          await this.store.updateOrder(order.orderId, (current) =>
+            current.status === 'paid' ? current : current,
+          );
+        } else {
+          return { received: true, ignored: true };
+        }
+
         await this.store.markWebhookEvent(key);
-        this.logger.event('info', 'payment.webhook.processed', {
-          orderId: order.orderId,
-          productId: order.productId,
-        });
         return { received: true };
+      } catch (error) {
+        if (error instanceof AppError) {
+          if (error.code === 'SERVICE_UNAVAILABLE') {
+            throw new AppError('SERVICE_UNAVAILABLE', {
+              retryAfterSeconds: 5,
+            });
+          }
+          throw error;
+        }
+        throw new AppError('SERVICE_UNAVAILABLE', { retryAfterSeconds: 5 });
+      } finally {
+        try {
+          await this.store.releaseWebhookClaim(key, claim);
+        } catch {
+          // El TTL del claim (10 s) limpia cualquier fallo de liberación.
+        }
       }
-
-      if (dto.status === 'cancelled' || dto.status === 'failed') {
-        await this.store.updateOrder(order.orderId, (current) =>
-          current.status === 'paid'
-            ? current
-            : { ...current, status: dto.status as 'cancelled' | 'failed' },
-        );
-      } else if (dto.status === 'pending') {
-        await this.store.updateOrder(order.orderId, (current) =>
-          current.status === 'paid' ? current : current,
-        );
-      } else {
-        return { received: true, ignored: true };
-      }
-
-      await this.store.markWebhookEvent(key);
-      return { received: true };
     } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw new AppError('SERVICE_UNAVAILABLE');
+      if (error instanceof AppError) {
+        if (
+          error.code === 'SERVICE_UNAVAILABLE' &&
+          error.retryAfterSeconds === undefined
+        ) {
+          throw new AppError('SERVICE_UNAVAILABLE', {
+            retryAfterSeconds: 5,
+          });
+        }
+        throw error;
+      }
+      throw new AppError('SERVICE_UNAVAILABLE', { retryAfterSeconds: 5 });
     }
   }
 

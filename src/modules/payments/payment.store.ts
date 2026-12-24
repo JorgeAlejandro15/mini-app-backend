@@ -10,6 +10,7 @@ const IDEMPOTENCY_TTL = 15 * 60;
 const LOCK_TTL_MS = 30_000;
 const UPDATE_LOCK_ATTEMPTS = 3;
 const UPDATE_LOCK_RETRY_MS = 25;
+const WEBHOOK_CLAIM_TTL_SECONDS = 10;
 
 export interface GrantConsumptionInput {
   jti: string;
@@ -193,6 +194,19 @@ export class PaymentStore {
 
   markWebhookEvent(key: string): Promise<void> {
     return this.kv.set(`webhook:${key}`, '1', ORDER_TTL);
+  }
+
+  async claimWebhookEvent(key: string, claim: string): Promise<boolean> {
+    const existing = await this.kv.setIfAbsent<string>(
+      `webhook:claim:${key}`,
+      claim,
+      WEBHOOK_CLAIM_TTL_SECONDS,
+    );
+    return existing === null;
+  }
+
+  releaseWebhookClaim(key: string, claim: string): Promise<void> {
+    return this.kv.deleteIfValue(`webhook:claim:${key}`, claim);
   }
 
   getPublishedCatalog(jti: string): Promise<PublishedCatalogRecord | null> {
