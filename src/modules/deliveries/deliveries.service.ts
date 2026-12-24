@@ -1,10 +1,10 @@
+import { Inject, Injectable } from '@nestjs/common';
 import {
   createHmac,
   randomBytes,
   randomUUID,
   timingSafeEqual,
 } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
 import { Clock } from '../../common/clock/clock';
 import { AppConfigService } from '../../common/config/app-config.service';
 import {
@@ -13,18 +13,18 @@ import {
 } from '../../common/constants/limits';
 import { AppError } from '../../common/errors/app-error';
 import { AppLogger } from '../../common/logging/app-logger.service';
-import { KEY_VALUE_STORE } from '../../infrastructure/redis/key-value-store.port';
 import type { KeyValueStore } from '../../infrastructure/redis/key-value-store.port';
+import { KEY_VALUE_STORE } from '../../infrastructure/redis/key-value-store.port';
 import {
   REDIS_AVAILABILITY,
   type RedisAvailability,
 } from '../../infrastructure/redis/redis-availability.port';
-import { OBJECT_STORAGE } from '../../infrastructure/storage/object-storage.port';
 import type {
   ObjectStorage,
   StorageUsage,
   StoredObject,
 } from '../../infrastructure/storage/object-storage.port';
+import { OBJECT_STORAGE } from '../../infrastructure/storage/object-storage.port';
 import { DeliveryReceipt, OpenedDelivery } from './delivery.types';
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
@@ -123,59 +123,55 @@ export class DeliveriesService {
 
     const usedKey = `${USED_KEY_PREFIX}${id}`;
     const claim = randomUUID();
-    let degraded = false;
+    const unavailable = () =>
+      new AppError('SERVICE_UNAVAILABLE', {
+        message:
+          'No pudimos validar el enlace de descarga. Inténtalo de nuevo.',
+        retryAfterSeconds: 300,
+      });
 
-    if (this.availability.canAttempt()) {
-      try {
-        const claimed = await this.availability.run(() =>
-          this.store.setIfAbsent(
-            usedKey,
-            claim,
-            this.config.value.delivery.ttlSeconds,
-          ),
-        );
-        if (claimed !== null && claimed !== claim) {
-          this.logger.event(
-            'warn',
-            'delivery.open.failure',
-            { errorCode: 'DELIVERY_EXPIRED' },
-            'DELIVERIES',
-          );
-          throw new AppError('DELIVERY_EXPIRED');
-        }
-      } catch (error) {
-        if (error instanceof AppError) throw error;
-        if (!this.availability.isTransient(error)) {
-          this.logger.event(
-            'error',
-            'delivery.open.failure',
-            {
-              errorName: error instanceof Error ? error.name : 'UnknownError',
-              errorCode: 'SERVICE_UNAVAILABLE',
-            },
-            'DELIVERIES',
-          );
-          throw new AppError('SERVICE_UNAVAILABLE', {
-            message:
-              'No pudimos validar el enlace de descarga. Inténtalo de nuevo.',
-          });
-        }
-        degraded = true;
-        this.logger.event(
-          'warn',
-          'delivery.open.degraded',
-          { reason: 'redis_unavailable' },
-          'DELIVERIES',
-        );
-      }
-    } else {
-      degraded = true;
+    if (!this.availability.canAttempt()) {
       this.logger.event(
-        'warn',
-        'delivery.open.degraded',
-        { reason: 'circuit_open' },
+        'error',
+        'delivery.open.failure',
+        { errorCode: 'SERVICE_UNAVAILABLE', reason: 'circuit_open' },
         'DELIVERIES',
       );
+      throw unavailable();
+    }
+
+    try {
+      const claimed = await this.availability.run(() =>
+        this.store.setIfAbsent(
+          usedKey,
+          claim,
+          this.config.value.delivery.ttlSeconds,
+        ),
+      );
+      if (claimed !== null && claimed !== claim) {
+        this.logger.event(
+          'warn',
+          'delivery.open.failure',
+          { errorCode: 'DELIVERY_EXPIRED' },
+          'DELIVERIES',
+        );
+        throw new AppError('DELIVERY_EXPIRED');
+      }
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      this.logger.event(
+        'error',
+        'delivery.open.failure',
+        {
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          errorCode: 'SERVICE_UNAVAILABLE',
+          reason: this.availability.isTransient(error)
+            ? 'redis_unavailable'
+            : 'redis_error',
+        },
+        'DELIVERIES',
+      );
+      throw unavailable();
     }
 
     const objectKey = `${DELIVERY_PREFIX}${id}`;
@@ -233,7 +229,6 @@ export class DeliveriesService {
       {
         bytes: stored.body.length,
         durationMs: this.clock.now().getTime() - started,
-        degraded,
       },
       'DELIVERIES',
     );
