@@ -8,6 +8,9 @@ const DAY_SECONDS = 86_400;
 const ORDER_TTL = 7 * DAY_SECONDS;
 const IDEMPOTENCY_TTL = 15 * 60;
 const LOCK_TTL_MS = 30_000;
+const UPDATE_LOCK_ATTEMPTS = 3;
+const UPDATE_LOCK_RETRY_MS = 25;
+const WEBHOOK_CLAIM_TTL_SECONDS = 10;
 
 export interface GrantConsumptionInput {
   jti: string;
@@ -53,8 +56,19 @@ export class PaymentStore {
     update: (order: PaymentOrder) => PaymentOrder,
   ): Promise<PaymentOrder | null> {
     const lockKey = `payment:order-lock:${orderId}`;
-    const token = await this.kv.acquireLock(lockKey, LOCK_TTL_MS);
-    if (!token) return this.getOrder(orderId);
+    let token: string | null = null;
+    for (let attempt = 0; attempt < UPDATE_LOCK_ATTEMPTS; attempt += 1) {
+      token = await this.kv.acquireLock(lockKey, LOCK_TTL_MS);
+      if (token) break;
+      if (attempt < UPDATE_LOCK_ATTEMPTS - 1) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, UPDATE_LOCK_RETRY_MS),
+        );
+      }
+    }
+    if (!token) {
+      throw new AppError('SERVICE_UNAVAILABLE', { retryAfterSeconds: 2 });
+    }
     try {
       const current = await this.getOrder(orderId);
       if (!current) return null;
@@ -85,8 +99,40 @@ export class PaymentStore {
     transactionUuid: string,
     orderId: string,
   ): Promise<void> {
-    await this.kv.set(`payment:tx:${transactionUuid}`, orderId, ORDER_TTL);
-    await this.updateOrder(orderId, (order) => ({ ...order, transactionUuid }));
+    const txKey = `payment:tx:${transactionUuid}`;
+    const existing = await this.kv.setIfAbsent<string>(
+      txKey,
+      orderId,
+      ORDER_TTL,
+    );
+    if (existing !== null && existing !== orderId) {
+      throw new AppError('PAYMENT_REFERENCE_MISMATCH');
+    }
+
+    try {
+      const updated = await this.updateOrder(orderId, (current) => {
+        if (
+          current.transactionUuid &&
+          current.transactionUuid !== transactionUuid
+        ) {
+          throw new AppError('PAYMENT_REFERENCE_MISMATCH');
+        }
+        return { ...current, transactionUuid };
+      });
+      if (!updated) throw new AppError('PAYMENT_NOT_FOUND');
+    } catch (error) {
+      if (existing === null) {
+        try {
+          const current = await this.getOrder(orderId);
+          if (current?.transactionUuid !== transactionUuid) {
+            await this.kv.deleteIfValue(txKey, orderId);
+          }
+        } catch {
+          // La limpieza no debe enmascarar el error original.
+        }
+      }
+      throw error;
+    }
   }
 
   async markPaid(orderId: string, paidAt: string): Promise<string> {
@@ -148,6 +194,19 @@ export class PaymentStore {
 
   markWebhookEvent(key: string): Promise<void> {
     return this.kv.set(`webhook:${key}`, '1', ORDER_TTL);
+  }
+
+  async claimWebhookEvent(key: string, claim: string): Promise<boolean> {
+    const existing = await this.kv.setIfAbsent<string>(
+      `webhook:claim:${key}`,
+      claim,
+      WEBHOOK_CLAIM_TTL_SECONDS,
+    );
+    return existing === null;
+  }
+
+  releaseWebhookClaim(key: string, claim: string): Promise<void> {
+    return this.kv.deleteIfValue(`webhook:claim:${key}`, claim);
   }
 
   getPublishedCatalog(jti: string): Promise<PublishedCatalogRecord | null> {

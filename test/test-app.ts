@@ -13,6 +13,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PaymentStore } from '../src/modules/payments/payment.store';
 import { PermissionService } from '../src/modules/payments/permission.service';
+import { WebhookAbuseService } from '../src/modules/payments/webhook-abuse.service';
 import { OBJECT_STORAGE } from '../src/infrastructure/storage/object-storage.port';
 import { MemoryObjectStorage } from '../src/infrastructure/storage/memory-object-storage';
 import {
@@ -35,9 +36,29 @@ export interface TestApp {
   capacity: StorageCapacityPort;
   redisCapacity: RedisCapacityPort;
   logs: { lines: string[] };
+  abuse: WebhookAbuseService;
 }
 
-export async function createTestApp(): Promise<TestApp> {
+export async function createTestApp(
+  envOverrides: Record<string, string> = {},
+): Promise<TestApp> {
+  const previous = new Map<string, string | undefined>(
+    Object.keys(envOverrides).map((key) => [key, process.env[key]]),
+  );
+  for (const [key, value] of Object.entries(envOverrides)) {
+    process.env[key] = value;
+  }
+  try {
+    return await buildTestApp();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+async function buildTestApp(): Promise<TestApp> {
   const kv = new MemoryKeyValueStore(new SystemClock());
   const qvapay = new FakeQvaPayClient();
   const logs = { lines: [] as string[] };
@@ -72,5 +93,6 @@ export async function createTestApp(): Promise<TestApp> {
     capacity: app.get<StorageCapacityPort>(STORAGE_CAPACITY),
     redisCapacity: app.get<RedisCapacityPort>(REDIS_CAPACITY),
     logs,
+    abuse: app.get(WebhookAbuseService),
   };
 }

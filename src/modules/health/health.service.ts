@@ -27,8 +27,6 @@ const PING_TIMEOUT_MS = 2000;
 
 export interface HealthCheck {
   status: 'ok' | 'degraded' | 'not_configured' | 'configured';
-  driver?: string;
-  capacity?: StorageCapacity | RedisCapacity;
 }
 
 export interface HealthResponse {
@@ -116,16 +114,8 @@ export class HealthService {
       timestamp: this.clock.now().toISOString(),
       uptimeSeconds: Math.floor(process.uptime()),
       checks: {
-        redis: {
-          status: redisStatus,
-          driver: this.redisDriver(),
-          ...(redisCapacity ? { capacity: redisCapacity } : {}),
-        },
-        catalogStorage: {
-          status: catalogStorageOk ? 'ok' : 'degraded',
-          driver: this.storageDriver(),
-          capacity,
-        },
+        redis: { status: redisStatus },
+        catalogStorage: { status: catalogStorageOk ? 'ok' : 'degraded' },
         payments: { status: paymentsStatus },
       },
     };

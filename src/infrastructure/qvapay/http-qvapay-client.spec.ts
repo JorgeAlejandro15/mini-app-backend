@@ -59,6 +59,23 @@ describe('HttpQvaPayClient', () => {
     expect(body.amount).toBe(0.99);
   });
 
+  it('acepta la respuesta real de create_invoice que solo trae transaction_uuid', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ transaction_uuid: 'tx-real' }), {
+        status: 201,
+      }),
+    );
+    const client = new HttpQvaPayClient(config, logger);
+
+    const result = await client.createInvoice(input);
+
+    expect(result).toEqual({
+      transactionUuid: 'tx-real',
+      payUrl: 'https://www.qvapay.com/pay/tx-real',
+    });
+    expect(result).not.toHaveProperty('status');
+  });
+
   it('still accepts the legacy pay_url field', async () => {
     fetchMock.mockResolvedValue(
       new Response(

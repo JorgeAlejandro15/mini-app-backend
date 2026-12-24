@@ -129,14 +129,25 @@ describe('Deliveries (e2e)', () => {
     ).toContain('x-delivery-token');
   });
 
-  it('sirve una entrega ya pagada aunque Redis esté caído', async () => {
+  it('falla cerrado si Redis está caído y entrega una sola vez cuando se recupera', async () => {
     const receipt = await createDelivery();
-    jest
+    const spy = jest
       .spyOn(testApp.kv, 'setIfAbsent')
       .mockRejectedValue(
         Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
       );
 
+    const failed = await request(testApp.app.getHttpServer())
+      .get(`/api/deliveries/${receipt.id}`)
+      .set('x-delivery-token', receipt.token)
+      .expect(503);
+    expect((failed.body as ErrorBody).code).toBe('SERVICE_UNAVAILABLE');
+    expect(failed.headers['retry-after']).toBe('300');
+    await expect(
+      testApp.storage.get(`deliveries/${receipt.id}`),
+    ).resolves.not.toBeNull();
+
+    spy.mockRestore();
     const response = await request(testApp.app.getHttpServer())
       .get(`/api/deliveries/${receipt.id}`)
       .set('x-delivery-token', receipt.token)
@@ -157,8 +168,8 @@ describe('Deliveries (e2e)', () => {
     const second = await request(testApp.app.getHttpServer())
       .get(`/api/deliveries/${receipt.id}`)
       .set('x-delivery-token', receipt.token)
-      .expect(404);
-    expect((second.body as ErrorBody).code).toBe('DELIVERY_NOT_FOUND');
+      .expect(410);
+    expect((second.body as ErrorBody).code).toBe('DELIVERY_EXPIRED');
   });
 
   it('un HEAD no consume la entrega de un solo uso', async () => {

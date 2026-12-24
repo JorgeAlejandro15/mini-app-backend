@@ -70,6 +70,13 @@ export interface EnvironmentVariables {
   THROTTLE_VERIFY_LIMIT: number;
   THROTTLE_PUBLISH_LIMIT: number;
   THROTTLE_DELIVERY_LIMIT: number;
+  THROTTLE_HEALTH_LIMIT: number;
+  WEBHOOK_BODY_LIMIT_BYTES: number;
+  WEBHOOK_RATE_LIMIT_PER_IP: number;
+  WEBHOOK_RATE_LIMIT_GLOBAL: number;
+  WEBHOOK_RATE_WINDOW_SECONDS: number;
+  WEBHOOK_MAX_CONCURRENT: number;
+  WEBHOOK_MAX_TRACKED_IPS: number;
   DELIVERY_TTL_SECONDS: number;
   DELIVERY_MAX_BYTES: number;
   DELIVERY_STORAGE_QUOTA_BYTES: number;
@@ -130,6 +137,13 @@ const DEFAULTS: Partial<EnvironmentVariables> = {
   THROTTLE_VERIFY_LIMIT: 30,
   THROTTLE_PUBLISH_LIMIT: 5,
   THROTTLE_DELIVERY_LIMIT: 10,
+  THROTTLE_HEALTH_LIMIT: 30,
+  WEBHOOK_BODY_LIMIT_BYTES: 16_384,
+  WEBHOOK_RATE_LIMIT_PER_IP: 120,
+  WEBHOOK_RATE_LIMIT_GLOBAL: 300,
+  WEBHOOK_RATE_WINDOW_SECONDS: 60,
+  WEBHOOK_MAX_CONCURRENT: 8,
+  WEBHOOK_MAX_TRACKED_IPS: 1_000,
   DELIVERY_TTL_SECONDS: 600,
   DELIVERY_MAX_BYTES: 5 * 1024 * 1024,
   DELIVERY_STORAGE_QUOTA_BYTES: 500_000_000,
@@ -435,6 +449,48 @@ class EnvSchema implements EnvironmentVariables {
   @Min(1)
   @Max(120)
   THROTTLE_DELIVERY_LIMIT!: number;
+
+  @Transform(numberWithDefault(30))
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  THROTTLE_HEALTH_LIMIT!: number;
+
+  @Transform(numberWithDefault(16_384))
+  @IsInt()
+  @Min(1024)
+  @Max(65_536)
+  WEBHOOK_BODY_LIMIT_BYTES!: number;
+
+  @Transform(numberWithDefault(120))
+  @IsInt()
+  @Min(1)
+  @Max(10_000)
+  WEBHOOK_RATE_LIMIT_PER_IP!: number;
+
+  @Transform(numberWithDefault(300))
+  @IsInt()
+  @Min(1)
+  @Max(50_000)
+  WEBHOOK_RATE_LIMIT_GLOBAL!: number;
+
+  @Transform(numberWithDefault(60))
+  @IsInt()
+  @Min(1)
+  @Max(300)
+  WEBHOOK_RATE_WINDOW_SECONDS!: number;
+
+  @Transform(numberWithDefault(8))
+  @IsInt()
+  @Min(1)
+  @Max(64)
+  WEBHOOK_MAX_CONCURRENT!: number;
+
+  @Transform(numberWithDefault(1_000))
+  @IsInt()
+  @Min(16)
+  @Max(100_000)
+  WEBHOOK_MAX_TRACKED_IPS!: number;
 
   @Transform(numberWithDefault(600))
   @IsInt()

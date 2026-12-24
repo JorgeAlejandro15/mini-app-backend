@@ -351,60 +351,102 @@ describe('DeliveriesService', () => {
     expect(storage.get).not.toHaveBeenCalled();
   });
 
-  it('lee de R2 en modo degradado si Redis agota los reintentos transitorios', async () => {
-    const { service, storage, kv } = createHarness();
+  it('responde 503 con Retry-After 300 si el circuito de Redis está abierto y no lee R2', async () => {
+    const { service, storage, kv, availability, logger } = createHarness();
     const id = 'l'.repeat(22);
+    jest.spyOn(availability, 'canAttempt').mockReturnValue(false);
+    const event = jest.spyOn(logger, 'event');
+
+    await expectCode(service.open(id, tokenFor(id)), 'SERVICE_UNAVAILABLE');
+    try {
+      await service.open(id, tokenFor(id));
+    } catch (error) {
+      expect((error as { retryAfterSeconds?: number }).retryAfterSeconds).toBe(
+        300,
+      );
+    }
+    expect(storage.get).not.toHaveBeenCalled();
+    expect(kv.setIfAbsent).not.toHaveBeenCalled();
+    expect(event).toHaveBeenCalledWith(
+      'error',
+      'delivery.open.failure',
+      expect.objectContaining({ reason: 'circuit_open' }),
+      'DELIVERIES',
+    );
+  });
+
+  it('responde 503 y no lee R2 si Redis falla al reclamar el enlace', async () => {
+    const { service, storage, kv, logger } = createHarness();
+    const id = 'm'.repeat(22);
     kv.setIfAbsent.mockRejectedValue(
       Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
     );
-    storage.get.mockResolvedValue({
-      body: Buffer.from('degradado'),
-      metadata: {
-        'expires-at': new Date(NOW.getTime() + 60_000).toISOString(),
-      },
-    });
+    const event = jest.spyOn(logger, 'event');
 
-    await expect(service.open(id, tokenFor(id))).resolves.toEqual({
-      body: Buffer.from('degradado'),
-    });
-    expect(kv.setIfAbsent).toHaveBeenCalledTimes(1);
-    expect(storage.delete).toHaveBeenCalledWith(`${DELIVERY_PREFIX}${id}`);
+    await expectCode(service.open(id, tokenFor(id)), 'SERVICE_UNAVAILABLE');
+    try {
+      await service.open(id, tokenFor(id));
+    } catch (error) {
+      expect((error as { retryAfterSeconds?: number }).retryAfterSeconds).toBe(
+        300,
+      );
+    }
+    expect(storage.get).not.toHaveBeenCalled();
+    expect(kv.deleteIfValue).not.toHaveBeenCalled();
+    expect(event).toHaveBeenCalledWith(
+      'error',
+      'delivery.open.failure',
+      expect.objectContaining({ reason: 'redis_unavailable' }),
+      'DELIVERIES',
+    );
   });
 
-  it('lee de R2 en modo degradado si el circuito está abierto', async () => {
-    const { service, storage, kv, availability } = createHarness();
-    const id = 'm'.repeat(22);
-    (availability.canAttempt as jest.Mock).mockReturnValue(false);
-    storage.get.mockResolvedValue({
-      body: Buffer.from('circuito'),
-      metadata: {
-        'expires-at': new Date(NOW.getTime() + 60_000).toISOString(),
-      },
-    });
-
-    await expect(service.open(id, tokenFor(id))).resolves.toEqual({
-      body: Buffer.from('circuito'),
-    });
-    expect(kv.setIfAbsent).not.toHaveBeenCalled();
-  });
-
-  it('no degrada ante un error no transitorio de Redis', async () => {
+  it('no borra el objeto si el claim no se pudo validar, de modo que un reintento sano lo entrega una vez', async () => {
     const { service, storage, kv } = createHarness();
     const id = 'n'.repeat(22);
+    const body = Buffer.from('una sola vez');
+    kv.setIfAbsent
+      .mockRejectedValueOnce(
+        Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+      )
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('claim-anterior');
+    storage.get.mockResolvedValue({
+      body,
+      metadata: {
+        'expires-at': new Date(NOW.getTime() + 60_000).toISOString(),
+      },
+    });
+
+    await expectCode(service.open(id, tokenFor(id)), 'SERVICE_UNAVAILABLE');
+    await expect(service.open(id, tokenFor(id))).resolves.toEqual({ body });
+    expect(storage.get).toHaveBeenCalledTimes(1);
+    expect(storage.delete).toHaveBeenCalledWith(`${DELIVERY_PREFIX}${id}`);
+    await expectCode(service.open(id, tokenFor(id)), 'DELIVERY_EXPIRED');
+    expect(storage.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('falla cerrado ante un error no transitorio de Redis', async () => {
+    const { service, storage, kv } = createHarness();
+    const id = 'o'.repeat(22);
     kv.setIfAbsent.mockRejectedValue(
       Object.assign(new Error('WRONGTYPE'), { name: 'ReplyError' }),
     );
 
     await expectCode(service.open(id, tokenFor(id)), 'SERVICE_UNAVAILABLE');
+    try {
+      await service.open(id, tokenFor(id));
+    } catch (error) {
+      expect((error as { retryAfterSeconds?: number }).retryAfterSeconds).toBe(
+        300,
+      );
+    }
     expect(storage.get).not.toHaveBeenCalled();
   });
 
-  it('intenta liberar el claim propio si R2 falla en modo degradado', async () => {
+  it('libera el claim propio si R2 falla tras adquirirlo', async () => {
     const { service, storage, kv } = createHarness();
-    const id = 'o'.repeat(22);
-    kv.setIfAbsent.mockRejectedValue(
-      Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
-    );
+    const id = 'p'.repeat(22);
     storage.get.mockRejectedValue(new Error('r2 down'));
 
     await expectCode(service.open(id, tokenFor(id)), 'SERVICE_UNAVAILABLE');

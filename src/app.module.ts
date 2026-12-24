@@ -58,6 +58,11 @@ import { DeliveriesModule } from './modules/deliveries/deliveries.module';
               ttl: http.throttleTtlSeconds * 1000,
               limit: http.throttleDeliveryLimit,
             },
+            {
+              name: 'health',
+              ttl: http.throttleTtlSeconds * 1000,
+              limit: http.throttleHealthLimit,
+            },
           ],
         };
       },

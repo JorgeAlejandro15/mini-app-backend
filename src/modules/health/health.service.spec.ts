@@ -104,22 +104,28 @@ describe('HealthService', () => {
     };
   };
 
-  it('reporta redis, storage y capacidad ok con drivers en memoria', async () => {
+  it('oculta driver y capacidad en la respuesta pública de salud', async () => {
     const { service } = setup();
 
     const health = await service.check();
 
-    expect(health.checks.redis).toEqual({ status: 'ok', driver: 'memory' });
-    expect(health.checks.catalogStorage).toMatchObject({
-      status: 'ok',
-      driver: 'memory',
-    });
-    expect(health.checks.catalogStorage.capacity).toMatchObject({
-      status: 'ok',
-      usedBytes: 0,
-      usableBytes: 9_000_000_000,
-    });
+    expect(health.checks.redis).toEqual({ status: 'ok' });
+    expect(health.checks.catalogStorage).toEqual({ status: 'ok' });
+    expect(JSON.stringify(health)).not.toMatch(
+      /driver|capacity|usedBytes|limitCommands|usedCommands/,
+    );
     expect(health.status).toBe('ok');
+  });
+
+  it('mantiene el estado degradado cuando falla Redis o R2', async () => {
+    const { service, store } = setup();
+    jest.spyOn(store, 'ping').mockRejectedValue(new Error('Redis down'));
+
+    const health = await service.check();
+
+    expect(health.status).toBe('degraded');
+    expect(health.checks.redis.status).toBe('degraded');
+    expect(Object.keys(health.checks.redis)).toEqual(['status']);
   });
 
   it('marca degraded si el ping de storage falla sin lanzar', async () => {
@@ -132,8 +138,8 @@ describe('HealthService', () => {
     expect(health.checks.catalogStorage.status).toBe('degraded');
   });
 
-  it('warning de capacidad es visible pero no degrada la app', async () => {
-    const { capacity, service } = setup();
+  it('warning de capacidad solo se registra en el log y no degrada la app', async () => {
+    const { capacity, service, event } = setup();
     capacity.inspect.mockResolvedValue({
       ...baseCapacity,
       status: 'warning',
@@ -142,13 +148,18 @@ describe('HealthService', () => {
 
     const health = await service.check();
 
-    expect(health.checks.catalogStorage.capacity?.status).toBe('warning');
-    expect(health.checks.catalogStorage.status).toBe('ok');
+    expect(event).toHaveBeenCalledWith(
+      'info',
+      'health.check',
+      expect.objectContaining({ capacityStatus: 'warning' }),
+      'HEALTH',
+    );
+    expect(health.checks.catalogStorage).toEqual({ status: 'ok' });
     expect(health.status).toBe('ok');
   });
 
   it('capacidad blocked degrada catalogStorage y la app', async () => {
-    const { capacity, service } = setup();
+    const { capacity, service, event } = setup();
     capacity.inspect.mockResolvedValue({
       ...baseCapacity,
       status: 'blocked',
@@ -158,13 +169,18 @@ describe('HealthService', () => {
 
     const health = await service.check();
 
-    expect(health.checks.catalogStorage.capacity?.status).toBe('blocked');
-    expect(health.checks.catalogStorage.status).toBe('degraded');
+    expect(event).toHaveBeenCalledWith(
+      'info',
+      'health.check',
+      expect.objectContaining({ capacityStatus: 'blocked' }),
+      'HEALTH',
+    );
+    expect(health.checks.catalogStorage).toEqual({ status: 'degraded' });
     expect(health.status).toBe('degraded');
   });
 
   it('capacidad unknown degrada sin lanzar', async () => {
-    const { capacity, service } = setup();
+    const { capacity, service, event } = setup();
     capacity.inspect.mockResolvedValue({
       ...baseCapacity,
       status: 'unknown',
@@ -174,24 +190,29 @@ describe('HealthService', () => {
 
     const health = await service.check();
 
-    expect(health.checks.catalogStorage.status).toBe('degraded');
+    expect(event).toHaveBeenCalledWith(
+      'info',
+      'health.check',
+      expect.objectContaining({ capacityStatus: 'unknown' }),
+      'HEALTH',
+    );
+    expect(health.checks.catalogStorage).toEqual({ status: 'degraded' });
     expect(health.status).toBe('degraded');
   });
 
-  it('un error de inspect se trata como capacidad unknown', async () => {
-    const { capacity, service } = setup();
+  it('un error de inspect se trata como capacidad unknown sin filtrar el detalle', async () => {
+    const { capacity, service, event } = setup();
     capacity.inspect.mockRejectedValue(new Error('ListBucket denied'));
 
     const health = await service.check();
 
-    expect(health.checks.catalogStorage.capacity).toMatchObject({
-      status: 'unknown',
-      usedBytes: null,
-      remainingBytes: null,
-      limitBytes: 10_000_000_000,
-      usableBytes: 9_000_000_000,
-    });
-    expect(health.checks.catalogStorage.status).toBe('degraded');
+    expect(event).toHaveBeenCalledWith(
+      'info',
+      'health.check',
+      expect.objectContaining({ capacityStatus: 'unknown' }),
+      'HEALTH',
+    );
+    expect(health.checks.catalogStorage).toEqual({ status: 'degraded' });
     expect(health.status).toBe('degraded');
     expect(JSON.stringify(health)).not.toContain('ListBucket');
   });
@@ -235,32 +256,38 @@ describe('HealthService', () => {
     expect(serialized).not.toContain('secret');
   });
 
-  it('omite la capacidad de Redis cuando el gate está desactivado', async () => {
-    const { service } = setup();
+  it('registra redisCapacityStatus disabled cuando el gate está desactivado', async () => {
+    const { service, event } = setup();
 
     const health = await service.check();
 
-    expect(health.checks.redis.capacity).toBeUndefined();
-    expect(health.checks.redis.status).toBe('ok');
+    expect(event).toHaveBeenCalledWith(
+      'info',
+      'health.check',
+      expect.objectContaining({ redisCapacityStatus: 'disabled' }),
+      'HEALTH',
+    );
+    expect(health.checks.redis).toEqual({ status: 'ok' });
   });
 
-  it('incluye la capacidad de Redis cuando el gate está activo', async () => {
-    const { redisCapacity, service } = setup();
+  it('inspecciona Redis cuando el gate está activo sin exponer capacidad', async () => {
+    const { redisCapacity, service, event } = setup();
     redisCapacity.enabled = true;
 
     const health = await service.check();
 
-    expect(health.checks.redis.capacity).toMatchObject({
-      status: 'ok',
-      usedCommands: 100,
-      usableCommands: 450_000,
-    });
-    expect(health.checks.redis.status).toBe('ok');
+    expect(event).toHaveBeenCalledWith(
+      'info',
+      'health.check',
+      expect.objectContaining({ redisCapacityStatus: 'ok' }),
+      'HEALTH',
+    );
+    expect(health.checks.redis).toEqual({ status: 'ok' });
     expect(health.status).toBe('ok');
   });
 
-  it('warning de Redis es visible pero no degrada', async () => {
-    const { redisCapacity, service } = setup();
+  it('warning de Redis solo se registra en el log y no degrada', async () => {
+    const { redisCapacity, service, event } = setup();
     redisCapacity.enabled = true;
     redisCapacity.next = {
       ...baseRedisCapacity,
@@ -270,13 +297,18 @@ describe('HealthService', () => {
 
     const health = await service.check();
 
-    expect(health.checks.redis.capacity?.status).toBe('warning');
-    expect(health.checks.redis.status).toBe('ok');
+    expect(event).toHaveBeenCalledWith(
+      'info',
+      'health.check',
+      expect.objectContaining({ redisCapacityStatus: 'warning' }),
+      'HEALTH',
+    );
+    expect(health.checks.redis).toEqual({ status: 'ok' });
     expect(health.status).toBe('ok');
   });
 
   it('blocked de Redis degrada redis y la app', async () => {
-    const { redisCapacity, service } = setup();
+    const { redisCapacity, service, event } = setup();
     redisCapacity.enabled = true;
     redisCapacity.next = {
       ...baseRedisCapacity,
@@ -287,26 +319,30 @@ describe('HealthService', () => {
 
     const health = await service.check();
 
-    expect(health.checks.redis.capacity?.status).toBe('blocked');
-    expect(health.checks.redis.status).toBe('degraded');
+    expect(event).toHaveBeenCalledWith(
+      'info',
+      'health.check',
+      expect.objectContaining({ redisCapacityStatus: 'blocked' }),
+      'HEALTH',
+    );
+    expect(health.checks.redis).toEqual({ status: 'degraded' });
     expect(health.status).toBe('degraded');
   });
 
   it('unknown de Redis degrada sin lanzar y no filtra secretos', async () => {
-    const { redisCapacity, service } = setup();
+    const { redisCapacity, service, event } = setup();
     redisCapacity.enabled = true;
     redisCapacity.inspect.mockRejectedValue(new Error('upstash down'));
 
     const health = await service.check();
 
-    expect(health.checks.redis.capacity).toMatchObject({
-      status: 'unknown',
-      usedCommands: null,
-      remainingCommands: null,
-      limitCommands: 500_000,
-      usableCommands: 450_000,
-    });
-    expect(health.checks.redis.status).toBe('degraded');
+    expect(event).toHaveBeenCalledWith(
+      'info',
+      'health.check',
+      expect.objectContaining({ redisCapacityStatus: 'unknown' }),
+      'HEALTH',
+    );
+    expect(health.checks.redis).toEqual({ status: 'degraded' });
     expect(health.status).toBe('degraded');
     expect(JSON.stringify(health)).not.toContain('upstash down');
   });

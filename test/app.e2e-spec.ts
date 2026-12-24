@@ -9,6 +9,7 @@ import { configureApp } from '../src/app.setup';
 import { AppConfigService } from '../src/common/config/app-config.service';
 import type { HealthResponse } from '../src/modules/health/health.service';
 import type { ErrorResponse } from '../src/common/errors/error-response.factory';
+import { createTestApp } from './test-app';
 import {
   REDIS_CAPACITY,
   type RedisCapacityPort,
@@ -36,23 +37,15 @@ describe('Health (e2e)', () => {
       .expect(200);
     const body = res.body as HealthResponse;
     expect(body.status).toBe('ok');
-    expect(body.checks.redis).toEqual({ status: 'ok', driver: 'memory' });
-    expect(body.checks.catalogStorage).toMatchObject({
-      status: 'ok',
-      driver: 'memory',
-      capacity: {
-        status: 'ok',
-        usedBytes: 0,
-        limitBytes: 10_000_000_000,
-        usableBytes: 9_000_000_000,
-      },
-    });
+    expect(body.checks.redis).toEqual({ status: 'ok' });
+    expect(body.checks.catalogStorage).toEqual({ status: 'ok' });
     expect(['configured', 'not_configured']).toContain(
       body.checks.payments.status,
     );
     expect(res.headers['cache-control']).toBe('no-store');
 
     const serialized = JSON.stringify(body);
+    expect(serialized).not.toMatch(/driver|capacity|limitCommands|quota/);
     for (const forbidden of ['bucket', 'endpoint', 'accessKey', 'secret']) {
       expect(serialized).not.toContain(forbidden);
     }
@@ -74,20 +67,58 @@ describe('Health (e2e)', () => {
     expect(inspect).not.toHaveBeenCalled();
   });
 
-  it('GET /api/health/live no aplica ningún throttler', async () => {
-    const responses = await Promise.all(
-      Array.from({ length: 8 }, () =>
-        request(app.getHttpServer()).get('/api/health/live'),
-      ),
-    );
-
-    for (const res of responses) {
-      expect(res.status).toBe(200);
-      expect(res.headers['retry-after']).toBeUndefined();
+  it('GET /api/health/live aplica el bucket health y responde 429 al agotarlo', async () => {
+    const testApp = await createTestApp({ THROTTLE_HEALTH_LIMIT: '2' });
+    try {
+      await request(testApp.app.getHttpServer())
+        .get('/api/health/live')
+        .expect(200);
+      await request(testApp.app.getHttpServer())
+        .get('/api/health/live')
+        .expect(200);
+      const blocked = await request(testApp.app.getHttpServer())
+        .get('/api/health/live')
+        .expect(429);
+      expect((blocked.body as ErrorResponse).code).toBe('RATE_LIMITED');
+      expect(blocked.headers['retry-after']).toBe('60');
+    } finally {
+      await testApp.app.close();
     }
   });
 
-  it('GET /api/health incluye la capacidad de Redis cuando el gate está activo', async () => {
+  it('/api/health y /api/health/live usan el bucket health sin usar otros buckets', async () => {
+    const testApp = await createTestApp({
+      THROTTLE_LIMIT: '1',
+      THROTTLE_CREATE_LIMIT: '1',
+      THROTTLE_VERIFY_LIMIT: '1',
+      THROTTLE_PUBLISH_LIMIT: '1',
+      THROTTLE_DELIVERY_LIMIT: '1',
+      THROTTLE_HEALTH_LIMIT: '2',
+    });
+    try {
+      await request(testApp.app.getHttpServer()).get('/api/health').expect(200);
+      await request(testApp.app.getHttpServer()).get('/api/health').expect(200);
+      const blockedCheck = await request(testApp.app.getHttpServer())
+        .get('/api/health')
+        .expect(429);
+      expect((blockedCheck.body as ErrorResponse).code).toBe('RATE_LIMITED');
+
+      await request(testApp.app.getHttpServer())
+        .get('/api/health/live')
+        .expect(200);
+      await request(testApp.app.getHttpServer())
+        .get('/api/health/live')
+        .expect(200);
+      const blockedLive = await request(testApp.app.getHttpServer())
+        .get('/api/health/live')
+        .expect(429);
+      expect((blockedLive.body as ErrorResponse).code).toBe('RATE_LIMITED');
+    } finally {
+      await testApp.app.close();
+    }
+  });
+
+  it('GET /api/health no expone la capacidad de Redis aunque el gate esté activo', async () => {
     const redisCapacity = app.get<RedisCapacityPort>(REDIS_CAPACITY);
     jest.spyOn(redisCapacity, 'enabled', 'get').mockReturnValue(true);
     jest.spyOn(redisCapacity, 'inspect').mockResolvedValue({
@@ -109,15 +140,8 @@ describe('Health (e2e)', () => {
       .expect(200);
     const body = res.body as HealthResponse;
 
-    expect(body.checks.redis).toMatchObject({
-      status: 'ok',
-      driver: 'memory',
-      capacity: {
-        status: 'warning',
-        usedCommands: 400_000,
-        usableCommands: 450_000,
-      },
-    });
+    expect(body.checks.redis).toEqual({ status: 'ok' });
+    expect(JSON.stringify(body)).not.toMatch(/driver|capacity|usedCommands/);
     expect(res.headers['cache-control']).toBe('no-store');
   });
 

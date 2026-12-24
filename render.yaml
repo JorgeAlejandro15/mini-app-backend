@@ -25,11 +25,11 @@ services:
       - key: UPSTASH_API_BASE_URL
         value: https://api.upstash.com/v2
       - key: SWAGGER_ENABLED
-        value: true
+        value: false
       - key: CORS_ORIGINS
-        value: https://qvatools.pages.dev
+        value: https://qva-tools.vercel.app
       - key: PUBLIC_CATALOG_BASE_URL
-        value: https://qvatools.pages.dev/catalogo
+        value: https://qva-tools.vercel.app/catalogo
       - key: PERMISSION_SECRET
         sync: false
       - key: QVAPAY_APP_ID

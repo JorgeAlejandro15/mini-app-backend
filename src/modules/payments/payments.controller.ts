@@ -6,6 +6,7 @@ import {
   HttpCode,
   Post,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -19,14 +20,17 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { OnlyThrottle } from '../../common/http/throttle.decorators';
-import { SkipThrottle } from '@nestjs/throttler';
+import {
+  OnlyThrottle,
+  SkipAllThrottle,
+} from '../../common/http/throttle.decorators';
 import { ConsumeGrantDto } from './dto/consume-grant.dto';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { PermissionVerificationDto } from './dto/permission-verification.dto';
 import { VerifyPaymentDto } from './dto/verify-payment.dto';
 import { WebhookDto } from './dto/webhook.dto';
 import { PaymentsService } from './payments.service';
+import { WebhookConcurrencyInterceptor } from './webhook-concurrency.interceptor';
 import { WebhookSignatureGuard } from './webhook-signature.guard';
 
 @ApiTags('payments')
@@ -93,7 +97,8 @@ export class PaymentsController {
 
   @Post('webhook')
   @Header('Cache-Control', 'no-store')
-  @SkipThrottle()
+  @SkipAllThrottle()
+  @UseInterceptors(WebhookConcurrencyInterceptor)
   @UseGuards(WebhookSignatureGuard)
   @HttpCode(200)
   @ApiExcludeEndpoint()

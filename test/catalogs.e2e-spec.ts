@@ -188,6 +188,75 @@ describe('Catalogs (e2e)', () => {
     expect((other.body as ErrorBody).code).toBe('PERMISSION_ALREADY_USED');
   });
 
+  it('rechaza con 400 una categoría de producto que no existe en categories', async () => {
+    const { token } = await buyCatalog();
+    const jti = permissionService.verify(token).jti;
+    const put = jest.spyOn(storage, 'put');
+
+    const res = await request(testApp.app.getHttpServer())
+      .post('/api/catalogs/publish')
+      .set('authorization', `Bearer ${token}`)
+      .send({
+        businessName: 'Taller',
+        currency: 'USD',
+        categories: ['Ropa'],
+        products: [{ name: 'Camisa', price: '10.00', category: 'Calzado' }],
+      })
+      .expect(400);
+
+    expect((res.body as ErrorBody).code).toBe('VALIDATION_ERROR');
+    expect((res.body as { details?: unknown[] }).details).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: 'products.0.category' }),
+      ]),
+    );
+    expect(put).not.toHaveBeenCalled();
+    expect(await testApp.store.getPublishedCatalog(jti)).toBeNull();
+  });
+
+  it('rechaza con 400 un catálogo de más de 20 productos', async () => {
+    const { token } = await buyCatalog();
+    const put = jest.spyOn(storage, 'put');
+
+    const res = await request(testApp.app.getHttpServer())
+      .post('/api/catalogs/publish')
+      .set('authorization', `Bearer ${token}`)
+      .send({
+        businessName: 'Taller',
+        currency: 'USD',
+        categories: ['Ropa'],
+        products: Array.from({ length: 21 }, (_, index) => ({
+          name: `Camisa ${index}`,
+          price: '10.00',
+          category: 'Ropa',
+        })),
+      })
+      .expect(400);
+
+    expect((res.body as ErrorBody).code).toBe('VALIDATION_ERROR');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('responde 400 VALIDATION_ERROR ante un cuerpo con products malformado', async () => {
+    const { token } = await buyCatalog();
+    const put = jest.spyOn(storage, 'put');
+
+    for (const products of [undefined, 'x', [null]]) {
+      const res = await request(testApp.app.getHttpServer())
+        .post('/api/catalogs/publish')
+        .set('authorization', `Bearer ${token}`)
+        .send({
+          businessName: 'Taller',
+          currency: 'USD',
+          categories: ['Ropa'],
+          products,
+        })
+        .expect(400);
+      expect((res.body as ErrorBody).code).toBe('VALIDATION_ERROR');
+    }
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it('no consume el permiso si la capacidad se llena antes de publicar', async () => {
     const { token } = await buyCatalog();
     const spy = jest
