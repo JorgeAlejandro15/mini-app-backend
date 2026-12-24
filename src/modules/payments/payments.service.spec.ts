@@ -163,6 +163,62 @@ describe('PaymentsService', () => {
       expect((await store.getOrder(result.orderId))?.status).toBe('paid');
     });
 
+    it('devuelve status paid si el webhook ya marcó pagado el pedido durante create', async () => {
+      const { store, qvapay, service } = setup();
+      qvapay.onCreate = async (input) => {
+        await store.markPaid(input.remoteId, '2026-01-01T00:00:01.000Z');
+      };
+
+      const result = await createOrder(service);
+
+      expect(result.status).toBe('paid');
+      expect((await store.getOrder(result.orderId))?.status).toBe('paid');
+    });
+
+    it('devuelve status paid si el webhook marca pagado mientras se liga la transacción', async () => {
+      const { store, service } = setup();
+      const bind = jest.spyOn(store, 'bindTransaction');
+      const originalBind = bind.getMockImplementation();
+      expect(originalBind).toBeDefined();
+      bind.mockImplementation(async (transactionUuid, orderId) => {
+        await originalBind!.call(store, transactionUuid, orderId);
+        await store.markPaid(orderId, '2026-01-01T00:00:02.000Z');
+      });
+
+      const result = await createOrder(service);
+
+      expect(result.status).toBe('paid');
+    });
+
+    it('refresca a paid la respuesta idempotente cacheada cuando el pedido ya se pagó', async () => {
+      const { store, qvapay, service } = setup();
+      const first = await service.create({ productId: 'quote' }, 'idem-paid');
+      expect(first.status).toBe('pending');
+      await store.markPaid(first.orderId, '2026-01-01T00:05:00.000Z');
+
+      const second = await service.create({ productId: 'quote' }, 'idem-paid');
+
+      expect(second.status).toBe('paid');
+      expect(qvapay.calls).toHaveLength(1);
+    });
+
+    it('mantiene pending en la respuesta idempotente si el pedido sigue pendiente', async () => {
+      const { qvapay, service } = setup();
+      const first = await service.create(
+        { productId: 'quote' },
+        'idem-pending',
+      );
+      expect(first.status).toBe('pending');
+
+      const second = await service.create(
+        { productId: 'quote' },
+        'idem-pending',
+      );
+
+      expect(second.status).toBe('pending');
+      expect(qvapay.calls).toHaveLength(1);
+    });
+
     it('no guarda orden ni llama a QvaPay si no hay capacidad para catálogo', async () => {
       const { store, qvapay, service, capacityAssert } = setup();
       capacityAssert.mockRejectedValueOnce(

@@ -109,7 +109,19 @@ export class PaymentsService {
           if (cached.productId !== dto.productId) {
             throw new AppError('IDEMPOTENCY_KEY_REUSED');
           }
-          return cached.response;
+          let refreshed: PaymentOrder | null;
+          try {
+            refreshed = await this.store.getOrder(cached.orderId);
+          } catch {
+            throw this.redisUnavailable();
+          }
+          return {
+            ...cached.response,
+            status:
+              refreshed?.status === 'paid' || refreshed?.paidAt !== undefined
+                ? 'paid'
+                : cached.response.status,
+          };
         }
       }
 
@@ -165,6 +177,7 @@ export class PaymentsService {
         throw this.mapQvaPayError(error);
       }
 
+      let stored: PaymentOrder | null;
       try {
         await this.store.bindTransaction(transactionUuid, orderId);
         await this.store.updateOrder(orderId, (current) =>
@@ -172,6 +185,7 @@ export class PaymentsService {
             ? { ...current, status: 'pending' }
             : current,
         );
+        stored = await this.store.getOrder(orderId);
       } catch {
         throw new AppError('SERVICE_UNAVAILABLE', {
           message: 'No pudimos registrar la factura. Inténtalo de nuevo.',
@@ -186,7 +200,12 @@ export class PaymentsService {
         currency: 'USD',
         expiresAt: invoiceExpiresAt,
         payUrl,
-        status: invoiceStatus,
+        status:
+          stored?.status === 'paid' ||
+          stored?.paidAt !== undefined ||
+          invoiceStatus === 'paid'
+            ? 'paid'
+            : 'pending',
       };
 
       if (idempotencyKey) {
