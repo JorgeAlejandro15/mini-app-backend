@@ -1,3 +1,4 @@
+import { AppError } from '../../common/errors/app-error';
 import { MemoryKeyValueStore } from '../../infrastructure/redis/memory-key-value-store';
 import { PaymentOrder } from './payment-order';
 import { PaymentStore } from './payment.store';
@@ -116,5 +117,83 @@ describe('PaymentStore', () => {
       consumed: true,
       remaining: 0,
     });
+  });
+
+  it('reintenta el lock y aplica updateOrder cuando el lock se libera', async () => {
+    const kv = new MemoryKeyValueStore(clock);
+    const acquire = jest
+      .spyOn(kv, 'acquireLock')
+      .mockImplementationOnce(() => Promise.resolve(null));
+    const store = new PaymentStore(kv);
+    await store.saveOrder(order);
+
+    await store.updateOrder('order-1', (current) => ({
+      ...current,
+      status: 'pending',
+    }));
+
+    expect((await store.getOrder('order-1'))?.status).toBe('pending');
+    expect(acquire).toHaveBeenCalledTimes(2);
+  });
+
+  it('lanza SERVICE_UNAVAILABLE si el lock sigue ocupado tras los reintentos', async () => {
+    const kv = new MemoryKeyValueStore(clock);
+    const acquire = jest.spyOn(kv, 'acquireLock').mockResolvedValue(null);
+    const store = new PaymentStore(kv);
+    await store.saveOrder(order);
+
+    await expect(store.updateOrder('order-1', (o) => o)).rejects.toMatchObject({
+      code: 'SERVICE_UNAVAILABLE',
+      retryAfterSeconds: 2,
+    });
+    expect(acquire).toHaveBeenCalledTimes(3);
+    expect((await store.getOrder('order-1'))?.status).toBe('creating');
+  });
+
+  it('rechaza bindTransaction si la transacción ya pertenece a otro pedido', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    await store.saveOrder(order);
+    await store.saveOrder({ ...order, orderId: 'order-2' });
+
+    await store.bindTransaction('tx-1', 'order-1');
+    await expect(
+      store.bindTransaction('tx-1', 'order-2'),
+    ).rejects.toMatchObject({ code: 'PAYMENT_REFERENCE_MISMATCH' });
+    expect((await store.getOrder('order-2'))?.transactionUuid).toBeUndefined();
+  });
+
+  it('rechaza bindTransaction si el pedido ya está ligado a otra transacción y limpia el mapeo nuevo', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    await store.saveOrder(order);
+
+    await store.bindTransaction('tx-1', 'order-1');
+    await expect(
+      store.bindTransaction('tx-2', 'order-1'),
+    ).rejects.toMatchObject({ code: 'PAYMENT_REFERENCE_MISMATCH' });
+    expect(await store.getOrderByTransaction('tx-2')).toBeNull();
+    expect((await store.getOrder('order-1'))?.transactionUuid).toBe('tx-1');
+  });
+
+  it('limpia el mapeo de transacción si updateOrder falla', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    await store.saveOrder(order);
+    jest
+      .spyOn(store, 'updateOrder')
+      .mockRejectedValueOnce(new AppError('SERVICE_UNAVAILABLE'));
+
+    await expect(
+      store.bindTransaction('tx-fail', 'order-1'),
+    ).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+    expect(await store.getOrderByTransaction('tx-fail')).toBeNull();
+  });
+
+  it('es idempotente al ligar la misma transacción al mismo pedido', async () => {
+    const store = new PaymentStore(new MemoryKeyValueStore(clock));
+    await store.saveOrder(order);
+
+    await store.bindTransaction('tx-1', 'order-1');
+    await store.bindTransaction('tx-1', 'order-1');
+
+    expect((await store.getOrder('order-1'))?.transactionUuid).toBe('tx-1');
   });
 });
