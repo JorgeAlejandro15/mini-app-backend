@@ -24,7 +24,7 @@ import { OnlyThrottle } from '../../common/http/throttle.decorators';
 import type { PermissionPayload } from '../payments/permission.types';
 import { CatalogPermissionGuard } from './catalog-permission.guard';
 import { CurrentPermission } from './current-permission.decorator';
-import { CatalogDto } from './catalog.dto';
+import { validate as validateCatalog } from './catalog.dto';
 import { CatalogsService } from './catalogs.service';
 import { PublishCatalogResponse, PublishedCatalog } from './catalog.types';
 import {
@@ -56,10 +56,11 @@ export class CatalogsController {
     description: 'Sin capacidad de almacenamiento o R2 no disponible',
   })
   async publish(
-    @Body() dto: CatalogDto,
+    @Body() input: unknown,
     @CurrentPermission() permission: PermissionPayload,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<PublishCatalogResponse> {
+    const dto = await validateCatalog(input);
     const result = await this.catalogs.publish(dto, permission);
     reply.status(result.statusCode);
     reply.header('Cache-Control', 'no-store');
